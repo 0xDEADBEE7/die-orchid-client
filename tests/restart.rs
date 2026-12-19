@@ -114,15 +114,11 @@ fn period(h: &mut Harness) -> Option<Duration> {
     h.with_ext(|o: &mut Orchid, _| o.poll.period()).unwrap()
 }
 
-/// What the indicator says, `Processing` or `Finished`, and its seconds.
-fn indicator(h: &Harness, b: BufferId) -> Option<(String, u64)> {
-    let t = text(h, b);
-    let line = t
+fn indicator(h: &Harness, b: BufferId) -> Option<String> {
+    text(h, b)
         .lines()
-        .find(|l| l.starts_with("[Processing: ") || l.starts_with("[Finished: "))?;
-    let (said, rest) = line[1..].split_once(": ")?;
-    let secs = rest.split('s').next()?.parse().ok()?;
-    Some((said.to_string(), secs))
+        .find(|l| l.trim_start().starts_with("[~"))
+        .map(String::from)
 }
 
 /// Three turns, one with a file map whose files are sections of their own.
@@ -243,15 +239,15 @@ fn a_chat_comes_back_twice_where_it_was_with_its_sections_input_and_turn() {
             "{round}: the other one not:\n{screen}"
         );
         // Following, its turn running, and its indicator ticking.
-        let (line, secs) = indicator(h, b).expect("the indicator");
-        assert_eq!(line, "Processing", "{round}");
+        let line = indicator(h, b).expect("the indicator");
+        assert!(line.ends_with("[⢹]"), "{round}");
         assert!(
             t.contains("[bash]    [ls -la "),
             "{round}: what came while DIE was down: {t}"
         );
         assert_eq!(period(h), Some(FAST), "{round}");
         h.advance(SECOND * 2);
-        assert!(indicator(h, b).unwrap().1 >= secs + 2, "{round}: ticking");
+        assert_ne!(indicator(h, b).unwrap(), line, "{round}: ticking");
         assert_eq!(h.state_of(b), State::Normal);
         if round == "first" {
             again = restart(again, &root, &state, &fake);
@@ -269,7 +265,7 @@ fn a_chat_comes_back_twice_where_it_was_with_its_sections_input_and_turn() {
     h.advance(FAST);
     let t = text(h, b);
     assert!(t.contains("[agnt]    [Done."), "{t}");
-    assert_eq!(indicator(h, b).unwrap().0, "Finished");
+    assert!(indicator(h, b).unwrap().ends_with("[⣿]"));
     assert_eq!(period(h), Some(SLOW));
     keys(h, "A<CR>");
     let argv = fake.argvs().pop().unwrap();

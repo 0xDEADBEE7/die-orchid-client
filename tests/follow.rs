@@ -99,8 +99,7 @@ fn cursor(h: &Harness, b: BufferId, w: WindowId) -> usize {
 /// The indicator's row, if it shows.
 fn indicator_row(h: &mut Harness) -> Option<String> {
     let all = rows(h);
-    all.into_iter()
-        .find(|r| r.starts_with("[Processing: ") || r.starts_with("[Finished: "))
+    all.into_iter().find(|r| r.trim_start().starts_with("[~"))
 }
 
 fn period(h: &mut Harness) -> Option<Duration> {
@@ -171,8 +170,8 @@ fn what_you_type_stays_put_while_a_turns_events_stream_in() {
     let at = |s: &str| t.find(s).unwrap();
     assert!(at("[user]    [first ") < at("[agnt]    [streamed reply"));
     assert!(at("[agnt]    [streamed reply") < at("[rslt]"));
-    assert!(at("[rslt]") < at("[Processing: "));
-    assert!(at("[Processing: ") < at("\n\nhello"));
+    assert!(at("[rslt]") < at("[~"));
+    assert!(at("[~") < at("\n\nhello"));
     // Esc leaves insert state, `.` is what you typed, and undo takes back only that.
     assert!(keys(&mut h, "<Esc>").is_empty());
     assert_eq!(h.state_of(b), State::Normal);
@@ -223,7 +222,7 @@ fn ret_in_insert_sends_the_trimmed_input_after_two_dashes() {
     );
     assert_eq!(
         indicator_row(&mut h).unwrap(),
-        indicator::line(0, false, 4_200_000).trim_end()
+        indicator::line(0, false, fixtures::MARGINAL).trim_end()
     );
     assert_eq!(input(&h, b), "");
     assert_eq!(cursor(&h, b, w), text(&h, b).len());
@@ -303,12 +302,14 @@ fn the_indicator_ticks_while_a_turn_runs_and_finishes_on_each_of_orchids_ends() 
         assert_eq!(period(&mut h), Some(SLOW));
         keys(&mut h, "igo<CR>");
         assert_eq!(period(&mut h), Some(FAST));
-        let line = |s, done, n| indicator::line(s, done, n).trim_end().to_string();
-        assert_eq!(indicator_row(&mut h), Some(line(0, false, 4_200_000)));
+        for (frame, dot) in [(0, '⢹'), (1, '⣸'), (2, '⣴')] {
+            if frame > 0 {
+                h.advance(indicator::TICK);
+            }
+            let row = indicator_row(&mut h).unwrap();
+            assert_eq!(row.trim_start(), format!("[~63k][{dot}]"));
+        }
         h.advance(SECOND);
-        assert_eq!(indicator_row(&mut h), Some(line(1, false, 4_200_000)));
-        h.advance(SECOND);
-        assert_eq!(indicator_row(&mut h), Some(line(2, false, 4_200_000)));
         let running = h.with_ext(|o: &mut Orchid, _| o.session(ID).map(|s| s.status));
         assert_eq!(
             running.unwrap(),
@@ -316,14 +317,10 @@ fn the_indicator_ticks_while_a_turn_runs_and_finishes_on_each_of_orchids_ends() 
             "the registry heard"
         );
         let mut m = meta(end);
-        m.cumulative_input = 5_100_000;
+        m.marginal_input = 76_000;
         m.write(root.path());
         assert!(h.advance(FAST).is_empty());
-        let finished = line(2, true, 5_100_000);
-        assert_eq!(
-            finished,
-            format!("[Finished: 2s]{}[ 5100k]", " ".repeat(58))
-        );
+        let finished = format!("{}[~76k][⣿]", " ".repeat(71));
         assert_eq!(indicator_row(&mut h), Some(finished.clone()), "{end}");
         // It stops ticking, and the poll slows.
         h.advance(3 * SECOND);
@@ -351,9 +348,9 @@ fn a_turn_over_before_it_was_seen_running_finishes_too() {
     keys(&mut h, "igo<CR>");
     h.advance(FAST);
     let row = indicator_row(&mut h).unwrap();
-    assert!(row.starts_with("[Finished: 0s]"), "{row}");
+    assert!(row.ends_with("[⣿]"), "{row}");
     let t = text(&h, b);
-    assert!(t.find("[agnt]    [echo: go").unwrap() < t.find("[Finished").unwrap());
+    assert!(t.find("[agnt]    [echo: go").unwrap() < t.find("[⣿]").unwrap());
 }
 
 #[test]
@@ -367,7 +364,7 @@ fn a_status_that_doesnt_read_never_finishes_it() {
     std::fs::write(store::metadata_path(root.path(), ID), "{ half a file").unwrap();
     h.advance(2 * SECOND);
     let row = indicator_row(&mut h).unwrap();
-    assert!(row.starts_with("[Processing: 2s]"), "{row}");
+    assert!(row.ends_with("[⣇]"), "{row}");
     let trouble: Vec<String> = log_lines(&h)
         .into_iter()
         .filter(|l| l.contains("metadata.json"))
@@ -388,12 +385,7 @@ fn a_session_running_when_it_opens_streams_above_its_indicator() {
         .iter()
         .position(|r| r.starts_with("[session restored]"))
         .unwrap();
-    // Counted from your message, as orchid keeps no start for a turn.
-    let row = &shown[at + 2];
-    assert!(
-        row.starts_with("[Processing: 5s]") || row.starts_with("[Processing: 6s]"),
-        "{row}"
-    );
+    assert!(shown[at + 2].ends_with("[⢹]"));
     assert_eq!(shown[at + 3], chat::separator(Some("die")));
     fixtures::append(
         root.path(),
@@ -404,14 +396,11 @@ fn a_session_running_when_it_opens_streams_above_its_indicator() {
     let t = text(&h, b);
     let restored = t.find("[session restored]").unwrap();
     let reply = t.find("[agnt]    [late reply").unwrap();
-    assert!(
-        restored < reply && reply < t.find("[Processing").unwrap(),
-        "{t}"
-    );
+    assert!(restored < reply && reply < t.find("[~").unwrap(), "{t}");
     assert_eq!(input(&h, b), "", "not in your input (B2)");
     meta("idle").write(root.path());
     h.advance(FAST);
-    assert!(indicator_row(&mut h).unwrap().starts_with("[Finished: "));
+    assert!(indicator_row(&mut h).unwrap().ends_with("[⣿]"));
 }
 
 // ------------------------------------------------------------------ following events.jsonl
@@ -523,7 +512,7 @@ fn a_selection_stays_on_its_text_as_a_turn_goes_in_ticks_and_finishes() {
     // the line ticks.
     let t = text(&h, b);
     let stub = t.find("[user]    [from emacs").unwrap();
-    let line = t.find("[Processing: ").unwrap();
+    let line = t.find("[~").unwrap();
     h.text_mut(b).unwrap().set_cursor(w, stub);
     keys(&mut h, "V");
     let on_line = die_core::Selection {
@@ -534,18 +523,14 @@ fn a_selection_stays_on_its_text_as_a_turn_goes_in_ticks_and_finishes() {
     let before = sel(&h);
     assert_eq!(before.shape, die_core::Shape::Line);
     h.advance(2 * SECOND);
-    assert!(
-        indicator_row(&mut h)
-            .unwrap()
-            .starts_with("[Processing: 2s]")
-    );
+    assert!(indicator_row(&mut h).unwrap().ends_with("[⣇]"));
     assert_eq!(sel(&h), before, "both ends, the shape and the goal kept");
     assert_eq!(h.state_of(b), State::Visual);
     // The finish stretches a selection in the transcript to the end, as Emacs's
     // `(goto-char (point-max))` stretched the region.
     meta("idle").write(root.path());
     h.advance(FAST);
-    assert!(indicator_row(&mut h).unwrap().starts_with("[Finished: "));
+    assert!(indicator_row(&mut h).unwrap().ends_with("[⣿]"));
     let end = sel(&h);
     assert_eq!(h.state_of(b), State::Visual);
     assert_eq!((end.anchor, end.shape), (before.anchor, before.shape));
@@ -730,11 +715,7 @@ fn a_turn_sent_from_elsewhere_shows_as_one_of_yours() {
         .unwrap();
     // As a send of yours lays it out: the stub, where its events go, then the indicator.
     assert_eq!(shown[at + 1], "");
-    let row = &shown[at + 2];
-    assert!(
-        row.starts_with("[Processing: 0s]") || row.starts_with("[Processing: 1s]"),
-        "{row}"
-    );
+    assert!(shown[at + 2].contains("[~63k]["));
     assert_eq!(shown[at + 3], chat::separator(Some("die")));
     assert_eq!(input(&h, b), "draft");
     assert_eq!(
@@ -750,10 +731,10 @@ fn a_turn_sent_from_elsewhere_shows_as_one_of_yours() {
     );
     h.advance(FAST);
     let t = text(&h, b);
-    assert!(t.find("[agnt]    [seen here").unwrap() < t.find("[Processing").unwrap());
+    assert!(t.find("[agnt]    [seen here").unwrap() < t.find("[~").unwrap());
     meta("idle").write(root.path());
     h.advance(FAST);
-    assert!(indicator_row(&mut h).unwrap().starts_with("[Finished: "));
+    assert!(indicator_row(&mut h).unwrap().ends_with("[⣿]"));
     assert_eq!(
         cursor(&h, b, w),
         text(&h, b).len(),

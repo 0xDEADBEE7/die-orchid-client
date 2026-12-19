@@ -101,7 +101,7 @@ fn a_chat_runs_on_a_fake_orchid_through_the_real_runner() {
     keys(&mut h, "ihello<CR>");
     let text = |h: &Harness| h.text(b).unwrap().rope().to_string();
     let start = Instant::now();
-    while !text(&h).contains("[Finished: ") {
+    while !text(&h).contains("[⣿]") {
         assert!(
             start.elapsed() < Duration::from_secs(10),
             "the turn never finished:\n{}",
@@ -113,7 +113,7 @@ fn a_chat_runs_on_a_fake_orchid_through_the_real_runner() {
     let t = text(&h);
     let user = t.find("[user]    [hello").expect(&t);
     let echo = t.find("[agnt]    [echo: hello").expect(&t);
-    assert!(user < echo && echo < t.find("[Finished: ").unwrap(), "{t}");
+    assert!(user < echo && echo < t.find("[⣿]").unwrap(), "{t}");
     assert_eq!(t.matches("[user]    [hello").count(), 1, "shown once");
 
     // A send orchid refuses: its message, from stderr, as it exits 1.

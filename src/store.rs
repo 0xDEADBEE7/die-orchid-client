@@ -90,7 +90,7 @@ pub struct TokenUsage {
     /// What the next request would send: the stubs' `[NNNk]`.
     #[serde(alias = "context_estimate")]
     pub marginal_input: u64,
-    /// Every request's input so far: the indicator's and the restored line's `[NNNNNk]`.
+    /// Every request's input so far: the restored line's `[NNNNNk]`.
     #[serde(alias = "input_total")]
     pub cumulative_input: u64,
     /// Every reply's output so far.

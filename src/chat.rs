@@ -18,9 +18,9 @@
 //! <your input>
 //! ```
 //!
-//! A send puts your stub and a separator above the input, and `[Processing: Ns]` under the stub;
+//! A send puts your stub and a separator above the input, and a spinner under the stub;
 //! the turn's events go in above that line as they come, silently (undo never sees them), and the
-//! line reads `[Finished: Ns]` once `metadata.json` says the session stopped. Nothing typed in the
+//! line reads `[⣿]` once `metadata.json` says the session stopped. Nothing typed in the
 //! input moves: text that goes in above it moves your cursor with it.
 //!
 //! The input starts at the blank line under the last separator, one line before Emacs's did, with
@@ -267,11 +267,10 @@ impl Live {
         // A session already running: its events go above its indicator, not in your input (B2).
         let cursor = b.len();
         if running {
-            let before = since_last_user(&events);
-            let tokens = meta.token_usage.cumulative_input;
-            shown = Some((b.len() + 1, before));
+            let tokens = meta.token_usage.marginal_input;
+            shown = Some(b.len() + 1);
             b.push("\n")
-                .styled(&indicator::line(before, false, tokens), indicator::FACE)
+                .styled(&indicator::line(0, false, tokens), indicator::FACE)
                 .push("\n")
                 .read_only(&separator(label.as_deref()), Some(face::SEPARATOR))
                 .push("\n");
@@ -285,15 +284,15 @@ impl Live {
         self.cursor.set(t, cursor)?;
         self.input.set(t, input_at)?;
         let line_at = Mark::default();
-        if let Some((at, _)) = shown {
+        if let Some(at) = shown {
             line_at.set(t, at)?;
         }
         self.id = Some(meta.id.clone());
         self.meta = Some(meta.clone());
         self.tail = Tail::at(restored.end);
         self.seen = restored.seen;
-        if let Some((_, before)) = shown {
-            self.start_indicator(ctx, line_at, before);
+        if shown.is_some() {
+            self.start_indicator(ctx, line_at, meta.token_usage.marginal_input);
         }
         Ok(())
     }
@@ -434,12 +433,8 @@ impl Live {
 
     // -------------------------------------------------------------- the indicator
 
-    fn start_indicator(&mut self, ctx: &mut Ctx, at: Mark, before: u64) {
-        let tokens = self
-            .meta
-            .as_ref()
-            .map_or(0, |m| m.token_usage.cumulative_input);
-        let mut ind = Indicator::new(ctx, at, before, tokens);
+    fn start_indicator(&mut self, ctx: &mut Ctx, at: Mark, tokens: u64) {
+        let mut ind = Indicator::new(ctx, at, tokens);
         let buf = self.buf;
         let tick = move |ctx: &mut Ctx| on_chat(ctx, buf, |c, ctx| c.draw_indicator(ctx));
         ind.timer = Some(ctx.every(indicator::TICK, tick));
@@ -447,17 +442,17 @@ impl Live {
     }
 
     /// The indicator under the turn's events, where the next event goes, which stays above it.
-    fn show_indicator(&mut self, ctx: &mut Ctx, before: u64) -> Result {
+    fn show_indicator(&mut self, ctx: &mut Ctx) -> Result {
         if self.indicator.is_some() {
             return Ok(());
         }
         let tokens = self
             .meta
             .as_ref()
-            .map_or(0, |m| m.token_usage.cumulative_input);
+            .map_or(0, |m| m.token_usage.marginal_input);
         let mut b = Build::new();
         b.push("\n")
-            .styled(&indicator::line(before, false, tokens), indicator::FACE)
+            .styled(&indicator::line(0, false, tokens), indicator::FACE)
             .push("\n");
         let t = ctx.text(self.buf)?;
         let at = self.cursor.at(t);
@@ -470,7 +465,7 @@ impl Live {
         let t = ctx.text_mut(self.buf)?;
         let line = Mark::default();
         line.set(t, self.cursor.at(t) + 1)?;
-        self.start_indicator(ctx, line, before);
+        self.start_indicator(ctx, line, tokens);
         Ok(())
     }
 
@@ -481,7 +476,7 @@ impl Live {
         }
     }
 
-    /// The turn is over: show what came last, draw `[Finished: Ns]`, stop ticking, and take a
+    /// The turn is over: show what came last, draw `[⣿]`, stop ticking, and take a
     /// window reading the transcript to the end, as Emacs took every window there. One in your
     /// input stays where it is.
     fn finish(&mut self, ctx: &mut Ctx) -> Result {
@@ -540,7 +535,7 @@ impl Live {
             Ok(m) => {
                 self.trouble.remove(METADATA);
                 if let Some(ind) = &mut self.indicator {
-                    ind.tokens = m.token_usage.cumulative_input;
+                    ind.tokens = m.token_usage.marginal_input;
                 }
                 let status = m.status;
                 self.meta = Some(m.clone());
@@ -637,7 +632,7 @@ impl Live {
             let time = event.timestamp.unwrap_or_else(Timestamp::now);
             self.begin_turn(ctx, content, time, event.marginal_input())?;
             if self.meta.as_ref().is_some_and(|m| m.status.is_running()) {
-                self.show_indicator(ctx, seconds_since(time))?;
+                self.show_indicator(ctx)?;
             }
             return Ok(());
         }
@@ -748,7 +743,7 @@ impl Live {
     fn sent(&mut self, ctx: &mut Ctx, message: &str, out: Outcome) -> Result {
         self.sending = self.sending.saturating_sub(1);
         match out {
-            Ok(_) => self.show_indicator(ctx, 0)?,
+            Ok(_) => self.show_indicator(ctx)?,
             Err(e) => {
                 if let Some(i) = self.sent.iter().position(|s| s == message) {
                     self.sent.remove(i);
@@ -935,18 +930,6 @@ fn transcript(b: &mut Build, events: &[Rc<Event>], zone: &TimeZone) {
 fn between_turns(b: &mut Build) {
     b.styled(&format!("\n{}\n\n", rule()), face::SEPARATOR)
         .push("\n");
-}
-
-/// Whole seconds since `t`, none if it's ahead.
-fn seconds_since(t: Timestamp) -> u64 {
-    Timestamp::now().duration_since(t).as_secs().max(0) as u64
-}
-
-/// How long a turn already running has run: since your last message, as orchid keeps no start
-/// for a turn (Emacs counted from the open, the client map's A11).
-fn since_last_user(events: &[Rc<Event>]) -> u64 {
-    let last = events.iter().rev().find(|e| is_user(e));
-    last.and_then(|e| e.timestamp).map_or(0, seconds_since)
 }
 
 /// The last whole lines of a session's events, for its chat.

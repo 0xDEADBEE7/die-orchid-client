@@ -1,13 +1,4 @@
-//! The processing indicator, the Emacs client's `orchid-processing-indicator`: a line under a turn's
-//! events, `[Processing: Ns]`, with the session's cumulative input right-aligned to 80 columns,
-//! rewritten in place each second while the turn runs. When `metadata.json` says the session
-//! stopped, by any of orchid's ends (idle, failed, cancelled, terminated), it reads
-//! `[Finished: Ns]` one last time and stays as a record. Emacs's waited to have seen `running`
-//! first, so a quick turn never finished (its A4), didn't know `terminated` (A3), and finished
-//! by its poll without drawing the line again (B4).
-//!
-//! The chat owns it: it shows one where a turn's events go, ticks it with a timer it holds only
-//! while a turn runs, and finishes it from the poll.
+//! A turn's right-aligned marginal input and activity spinner.
 
 use crate::parse;
 use crate::sections::Mark;
@@ -18,21 +9,21 @@ use std::time::Duration;
 pub const FACE: &str = "shadow";
 
 /// How often the line is drawn again while the turn runs.
-pub const TICK: Duration = Duration::from_secs(1);
+pub const TICK: Duration = Duration::from_millis(100);
+const FRAMES: [char; 8] = ['⢹', '⣸', '⣴', '⣦', '⣇', '⡏', '⠟', '⠻'];
 
-/// The line for `seconds` into a turn: `[Processing: Ns]`, or `[Finished: Ns]` once it's over,
-/// then the cumulative input, `[NNNNNk]`, ending at column 80. With no tokens, spaces to 80.
-pub fn line(seconds: u64, finished: bool, tokens: u64) -> String {
-    let left = if finished {
-        format!("[Finished: {seconds}s]")
+/// One frame, ending at column 80.
+pub fn line(frame: usize, finished: bool, tokens: u64) -> String {
+    let dot = if finished {
+        '⣿'
     } else {
-        format!("[Processing: {seconds}s]")
+        FRAMES[frame % FRAMES.len()]
     };
-    let right = match tokens {
+    let count = match tokens {
         0 => String::new(),
-        n => format!("[{}]", parse::format_cumulative(n)),
+        n => format!("[~{}]", parse::format_tokens(n).trim_start()),
     };
-    parse::right_aligned(&left, &right)
+    parse::right_aligned("", &format!("{count}[{dot}]"))
 }
 
 /// A turn's indicator, while it runs.
@@ -41,30 +32,21 @@ pub struct Indicator {
     at: Mark,
     /// When it started counting, on the editor's clock.
     since: Duration,
-    /// The seconds the turn had run before then: one under way when the chat opened.
-    before: u64,
-    /// The cumulative input, as `metadata.json` last said it.
+    /// Latest marginal input.
     pub tokens: u64,
-    /// What draws it again each second.
+    /// Dropped when the turn ends.
     pub timer: Option<Sub>,
 }
 
 impl Indicator {
-    /// Count from now on `ctx`'s clock, with `before` seconds gone already, for the line that
-    /// starts at `at`.
-    pub fn new(ctx: &Ctx, at: Mark, before: u64, tokens: u64) -> Indicator {
+    /// Start at the first frame.
+    pub fn new(ctx: &Ctx, at: Mark, tokens: u64) -> Indicator {
         Indicator {
             at,
             since: ctx.now(),
-            before,
             tokens,
             timer: None,
         }
-    }
-
-    /// The seconds so far.
-    pub fn seconds(&self, ctx: &Ctx) -> u64 {
-        self.before + ctx.now().saturating_sub(self.since).as_secs()
     }
 
     /// Draw the line again in `buf`, silently, keeping each window's selection where it was on
@@ -72,7 +54,9 @@ impl Indicator {
     /// point and its region went on. Nothing if the text there isn't the indicator's any more, as
     /// after you deleted it.
     pub fn draw(&self, ctx: &mut Ctx, buf: BufferId, finished: bool) -> Result {
-        let new = line(self.seconds(ctx), finished, self.tokens);
+        let elapsed = ctx.now().saturating_sub(self.since);
+        let frame = (elapsed.as_millis() / TICK.as_millis()) as usize;
+        let new = line(frame, finished, self.tokens);
         let windows: Vec<WindowId> = ctx
             .window_list()
             .into_iter()
@@ -85,7 +69,8 @@ impl Indicator {
         let rest = t.rope().byte_slice(start..).to_string();
         let end = start + rest.find('\n').unwrap_or(rest.len());
         let old = &rest[..end - start];
-        let ours = old.starts_with("[Processing: ") || old.starts_with("[Finished: ");
+        let ours =
+            old.starts_with(' ') && old.strip_suffix(']').is_some_and(|s| s.ends_with(FRAMES));
         if !ours || old == new {
             return Ok(());
         }
@@ -119,24 +104,15 @@ impl Indicator {
 
 #[cfg(test)]
 mod tests {
-    //! The Emacs client's `orchid-processing-indicator-test.el`, for its line.
     use super::*;
 
     #[test]
-    fn the_line_right_aligns_the_cumulative_input() {
-        let l = line(4, true, 4_200_000);
-        assert_eq!(l, format!("[Finished: 4s]{}[ 4200k]", " ".repeat(58)));
-        assert_eq!(parse::width(&l), 80);
-        let l = line(12, false, 4_200_000);
-        assert_eq!(l, format!("[Processing: 12s]{}[ 4200k]", " ".repeat(55)));
-        assert_eq!(parse::width(&l), 80);
-    }
-
-    #[test]
-    fn with_no_tokens_it_pads_to_80() {
-        let l = line(0, false, 0);
-        assert!(l.starts_with("[Processing: 0s] "));
-        assert_eq!(l.trim_end(), "[Processing: 0s]");
-        assert_eq!(parse::width(&l), 80);
+    fn snake_wraps_and_stops_at_column_80() {
+        for (frame, dot) in "⢹⣸⣴⣦⣇⡏⠟⠻⢹".chars().enumerate() {
+            let row = line(frame, false, 76_123);
+            assert_eq!(row.trim_start(), format!("[~76k][{dot}]"));
+            assert_eq!(parse::width(&row), 80);
+        }
+        assert_eq!(line(4, true, 0), format!("{}[⣿]", " ".repeat(77)));
     }
 }

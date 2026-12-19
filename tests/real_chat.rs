@@ -106,7 +106,7 @@ fn a_chat_talks_to_orchid_0_2_2() {
     h.type_keys("ihello<CR>").unwrap();
     let start = Instant::now();
     let text = |h: &Harness| h.text(b).unwrap().rope().to_string();
-    while !text(&h).contains("[Finished: ") {
+    while !text(&h).contains("[⣿]") {
         assert!(
             start.elapsed() < Duration::from_secs(20),
             "the turn never finished:\n{}",
@@ -119,7 +119,7 @@ fn a_chat_talks_to_orchid_0_2_2() {
     let t = text(&h);
     let user = t.find("[user]    [hello").expect(&t);
     let reply = t.find("[agnt]    [hello").expect(&t);
-    let finished = t.find("[Finished: ").unwrap();
+    let finished = t.find("[⣿]").unwrap();
     assert!(user < reply && reply < finished, "{t}");
     assert_eq!(t.matches("[user]    [hello").count(), 1, "shown once");
     let meta = store::read_metadata(&root, &id).unwrap();
