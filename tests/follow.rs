@@ -119,6 +119,19 @@ fn assert_status_colors(h: &mut Harness, status: &str, running: bool) -> usize {
     row
 }
 
+fn assert_white_hover(h: &mut Harness, marker: &str) -> String {
+    let scene = h.scene();
+    let (row, line) = (0..scene.rows)
+        .map(|row| (row, scene.row_text(row)))
+        .find(|(_, line)| line.contains(marker))
+        .expect("hover preview on screen");
+    assert_eq!(parse::width(&line), 80, "{line}");
+    for (col, cell) in scene.row(row)[..80].iter().enumerate() {
+        assert_eq!(cell.fg, Rgb::hex("#ffffff"), "column {col}: {line}");
+    }
+    line
+}
+
 fn period(h: &mut Harness) -> Option<Duration> {
     h.with_ext(|o: &mut Orchid, _| o.poll.period()).unwrap()
 }
@@ -450,32 +463,44 @@ fn hover_shows_only_latest_stub_and_live_child_status() {
     assert!(!screen.contains("11:16:46"));
     assert!(!screen.contains("stale"));
     assert!(!screen.contains("[~42k][⣿]"));
-    let check_colors = |h: &mut Harness, running: bool| {
-        let screen = h.screen();
-        let line = screen.lines().find(|l| l.contains("third update")).unwrap();
-        let start = line.rfind("[~42k]").unwrap();
-        let status = &line[start..];
-        assert_eq!(status.ends_with("[⣿]"), !running);
-        let y = assert_status_colors(h, status, running);
-        let adjacent = parse::width(&line[..start]) - 1;
-        let fg = h.face_style("default").unwrap().fg.unwrap();
-        assert_eq!(h.scene().row(y)[adjacent].fg, fg);
-        status.to_owned()
-    };
-    let first = check_colors(&mut h, true);
+    let first = assert_white_hover(&mut h, "third update");
     h.advance(SLOW);
     h.run_until_idle();
-    assert_ne!(first, check_colors(&mut h, true));
+    let running = assert_white_hover(&mut h, "third update");
+    assert_ne!(first, running);
+    assert!(running.contains("[~42k][") && !running.ends_with("[⣿]"));
+    stop_hovered_child(&root, &mut h);
+    assert!(assert_white_hover(&mut h, "third update").ends_with("[~42k][⣿]"));
+    keys(&mut h, "l");
+    assert!(!h.screen().contains("orchids"));
+    assert_eq!(input(&h, b), "draft");
+}
+
+fn stop_hovered_child(root: &TempRoot, h: &mut Harness) {
     let mut child = Meta::new("alpha");
-    child.status = "idle".into();
+    child.label = None;
+    child.working_dir = Some("/tmp/orchids".into());
     child.marginal_input = 42000;
     child.write(root.path());
     h.advance(SLOW);
     h.run_until_idle();
-    check_colors(&mut h, false);
-    keys(&mut h, "l");
-    assert!(!h.screen().contains("orchids"));
-    assert_eq!(input(&h, b), "draft");
+}
+
+#[test]
+fn hover_without_entries_is_all_white_running_and_stopped() {
+    let root = TempRoot::new("hover-empty");
+    let (mut h, _, _) = hovered(&root, &[]);
+    let suffix = |h: &mut Harness| {
+        let row = assert_white_hover(h, "[orchids      ]");
+        let (label, status) = row.split_once("[~42k]").unwrap();
+        assert_eq!(label.trim_end(), "[orchids      ]");
+        status.to_owned()
+    };
+    let running = suffix(&mut h);
+    assert!(running.starts_with('[') && running.ends_with(']'));
+    assert_ne!(running, "[⣿]");
+    stop_hovered_child(&root, &mut h);
+    assert_eq!(suffix(&mut h), "[⣿]");
 }
 
 #[test]
@@ -526,9 +551,9 @@ fn hover_uses_session_label_and_latest_tool_or_child() {
 }
 
 #[test]
-fn hover_marks_only_stop_and_failure_stubs_as_errors() {
+fn hover_stop_and_failure_stubs_are_white_but_transcript_stubs_are_red() {
     let root = TempRoot::new("hover-errors");
-    let (mut h, b, _) = hovered(&root, &["old"]);
+    let (mut h, _, _) = hovered(&root, &["old"]);
     for (event, tag) in [
         (fixtures::termination("a", "cancelled by user"), "[stop]"),
         (fixtures::termination("d", "interrupted by user"), "[stop]"),
@@ -538,24 +563,20 @@ fn hover_marks_only_stop_and_failure_stubs_as_errors() {
         fixtures::append(root.path(), "alpha", &[event]);
         h.advance(SLOW);
         h.run_until_idle();
-        let screen = h.screen();
-        let (row, col) = screen
-            .lines()
-            .enumerate()
-            .find_map(|(i, line)| line.find(tag).map(|col| (i, col)))
-            .unwrap();
-        let error = h.face_style("error").unwrap().fg.unwrap();
-        assert_eq!(h.scene().row(row)[col].fg, error);
-        assert!(h.text(b).unwrap().decorations().any(|(_, d)| {
-            let Deco::Virtual(hint) = &d.deco else {
-                return false;
-            };
-            hint.faces.iter().any(|(span, face)| {
-                *face == parse::face::FAILURE_STUB
-                    && hint.text[span.clone()].starts_with(tag)
-                    && hint.text[span.end..].starts_with("    [~42k]")
-            })
-        }));
+        let row = assert_white_hover(&mut h, tag);
+        assert!(row.contains("    [~42k][") && !row.ends_with("[⣿]"));
+    }
+    stop_hovered_child(&root, &mut h);
+    assert!(assert_white_hover(&mut h, "[fail]").ends_with("[~42k][⣿]"));
+    assert!(keys(&mut h, "<CR>").is_empty());
+    h.run_until_idle();
+    let error = h.face_style("error").unwrap().fg.unwrap();
+    let scene = h.scene();
+    for tag in ["[stop]", "[fail]"] {
+        let row = (0..scene.rows)
+            .find(|&row| scene.row_text(row).starts_with(tag))
+            .expect("red stub in the transcript");
+        assert_eq!(scene.row(row)[0].fg, error);
     }
 }
 
@@ -693,7 +714,7 @@ fn hover_follows_the_child_across_status_groups() {
     h.text_mut(b).unwrap().set_cursor(w, at);
     assert!(keys(&mut h, "0").is_empty());
     h.run_until_idle();
-    assert!(h.screen().contains("preview of parent"));
+    assert!(assert_white_hover(&mut h, "preview of parent").ends_with("[~63k][⣿]"));
     assert_eq!(text(&h, b), original);
     keys(&mut h, "l");
     assert!(!h.screen().contains("preview of"));

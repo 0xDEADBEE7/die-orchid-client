@@ -169,9 +169,7 @@ impl Preview {
         let Some(entry) = tail.lines.last() else {
             let name = label_field(room);
             let gap = width - parse::width(status) - parse::width(&name) - 2;
-            let mut hint = die_core::Styled::from(format!("[{name}]{:gap$}", ""));
-            append_status(&mut hint, status, !tail.running);
-            return Some(hint);
+            return Some(white_hint(format!("[{name}]{:gap$}{status}", "")));
         };
         // Two bracket pairs and the second four-space gap.
         let fields = room.checked_sub(8)?;
@@ -181,15 +179,10 @@ impl Preview {
         let cols = left - parse::width(&name);
         let text = entry.excerpt.fit(cols);
         let pad = cols - parse::width(&text);
-        let prefix = format!("[{name}]    ");
-        let stub = format!("[{kind}][{text}{:pad$}]", "");
-        let mut hint = die_core::Styled::from(format!("{prefix}{stub}    "));
-        if matches!(entry.kind, "stop" | "fail") {
-            hint.faces
-                .push((prefix.len()..prefix.len() + stub.len(), face::FAILURE_STUB));
-        }
-        append_status(&mut hint, status, !tail.running);
-        Some(hint)
+        Some(white_hint(format!(
+            "[{name}]    [{kind}][{text}{:pad$}]    {status}",
+            ""
+        )))
     }
 
     pub fn append(&self, lines: &mut Vec<Line>, width: usize) {
@@ -217,11 +210,10 @@ impl Preview {
     }
 }
 
-fn append_status(hint: &mut die_core::Styled, status: &str, finished: bool) {
-    for (text, face) in indicator::segments(status, finished) {
-        let at = hint.text.len();
-        hint.text.push_str(text);
-        hint.faces.push((at..hint.text.len(), face));
+fn white_hint(text: String) -> die_core::Styled {
+    die_core::Styled {
+        faces: vec![(0..text.len(), face::RELATION_PREVIEW)],
+        text,
     }
 }
 
