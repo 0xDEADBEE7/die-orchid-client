@@ -14,6 +14,15 @@ const FRAMES: [char; 8] = ['⢹', '⣸', '⣴', '⣦', '⣇', '⡏', '⠟', '⠻
 
 /// One frame, ending at column 80.
 pub fn line(frame: usize, finished: bool, tokens: u64) -> String {
+    line_with_quota(frame, finished, tokens, None)
+}
+
+pub(crate) fn line_with_quota(
+    frame: usize,
+    finished: bool,
+    tokens: u64,
+    remaining: Option<u8>,
+) -> String {
     let dot = if finished {
         '⣿'
     } else {
@@ -23,7 +32,8 @@ pub fn line(frame: usize, finished: bool, tokens: u64) -> String {
         0 => String::new(),
         n => format!("[~{}]", parse::format_tokens(n).trim_start()),
     };
-    parse::right_aligned("", &format!("{count}[{dot}]"))
+    let quota = remaining.map_or_else(String::new, |n| format!("[{n}%]"));
+    parse::right_aligned("", &format!("{count}{quota}[{dot}]"))
 }
 
 /// A turn's indicator, while it runs.
@@ -34,6 +44,7 @@ pub struct Indicator {
     since: Duration,
     /// Latest marginal input.
     pub tokens: u64,
+    pub(crate) remaining: Option<u8>,
     /// Dropped when the turn ends.
     pub timer: Option<Sub>,
 }
@@ -45,6 +56,7 @@ impl Indicator {
             at,
             since: ctx.now(),
             tokens,
+            remaining: None,
             timer: None,
         }
     }
@@ -56,7 +68,7 @@ impl Indicator {
     pub fn draw(&self, ctx: &mut Ctx, buf: BufferId, finished: bool) -> Result {
         let elapsed = ctx.now().saturating_sub(self.since);
         let frame = (elapsed.as_millis() / TICK.as_millis()) as usize;
-        let new = line(frame, finished, self.tokens);
+        let new = line_with_quota(frame, finished, self.tokens, self.remaining);
         let windows: Vec<WindowId> = ctx
             .window_list()
             .into_iter()

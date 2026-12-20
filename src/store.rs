@@ -140,6 +140,13 @@ pub struct Metadata {
     /// Its token counts.
     #[serde(default)]
     pub token_usage: TokenUsage,
+    /// Remaining quota in the subscription's first usage window.
+    #[serde(
+        default,
+        rename = "subscription",
+        deserialize_with = "remaining_percent"
+    )]
+    pub remaining_percent: Option<u8>,
     /// Why its last turn ended, when it didn't end well.
     #[serde(default)]
     pub termination_reason: Option<String>,
@@ -149,6 +156,12 @@ pub struct Metadata {
 fn timestamp<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Timestamp>, D::Error> {
     let s: Option<String> = Option::deserialize(d)?;
     Ok(s.and_then(|s| s.parse().ok()))
+}
+
+fn remaining_percent<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u8>, D::Error> {
+    let subscription = Value::deserialize(d)?;
+    let percent = subscription["windows"][0]["remaining_percent"].as_u64();
+    Ok(percent.filter(|&n| n <= 100).map(|n| n as u8))
 }
 
 impl Metadata {

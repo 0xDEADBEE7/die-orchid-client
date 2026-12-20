@@ -344,6 +344,23 @@ fn a_failed_send_says_so_above_the_input() {
 // ------------------------------------------------------------------ the indicator
 
 #[test]
+fn subscription_quota_follows_the_turn() {
+    let root = TempRoot::new("quota");
+    let mut h = harness(&root, &FakeRunner::new());
+    opened(&mut h, &root, meta("running"), &[]);
+    for (status, percent) in [("running", 97), ("idle", 0)] {
+        let mut m: serde_json::Value = serde_json::from_str(&meta(status).json()).unwrap();
+        m["subscription"] = json!({"windows": [{"remaining_percent": percent}]});
+        std::fs::write(store::metadata_path(root.path(), ID), m.to_string()).unwrap();
+        h.advance(FAST + indicator::TICK);
+        let row = indicator_row(&mut h).unwrap();
+        assert_eq!(parse::width(&row), 80);
+        let prefix = format!("[~63k][{percent}%][");
+        assert!(row.trim_start().starts_with(&prefix), "{row}");
+    }
+}
+
+#[test]
 fn the_indicator_ticks_while_a_turn_runs_and_finishes_on_each_of_orchids_ends() {
     for end in ["idle", "failed", "cancelled", "terminated"] {
         let root = TempRoot::new(&format!("ends-{end}"));

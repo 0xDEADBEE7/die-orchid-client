@@ -252,13 +252,15 @@ impl Live {
         let running = meta.status.is_running();
         // With nothing above the input, the input's own blank line is the one under the separator.
         let mut history = b.len();
+        let remaining = meta.remaining_percent;
+        let tokens = meta.token_usage.marginal_input;
         let mut shown = None;
         if !events.is_empty() || running {
             b.push("\n");
             history = b.len();
             self.tools = transcript(&mut b, &events, &zone, &self.sections);
             if !running {
-                let line = restored_line(meta.token_usage.marginal_input);
+                let line = indicator::line_with_quota(0, true, tokens, remaining) + "\n";
                 b.push("\n")
                     .read_only(&line, Some(indicator::FACE))
                     .read_only(&separator(label.as_deref()), Some(face::SEPARATOR))
@@ -268,10 +270,12 @@ impl Live {
         // A session already running: its events go above its indicator, not in your input (B2).
         let cursor = b.len();
         if running {
-            let tokens = meta.token_usage.marginal_input;
             shown = Some(b.len() + 1);
             b.push("\n")
-                .styled(&indicator::line(0, false, tokens), indicator::FACE)
+                .styled(
+                    &indicator::line_with_quota(0, false, tokens, remaining),
+                    indicator::FACE,
+                )
                 .push("\n")
                 .read_only(&separator(label.as_deref()), Some(face::SEPARATOR))
                 .push("\n");
@@ -293,7 +297,7 @@ impl Live {
         self.tail = Tail::at(restored.end);
         self.seen = restored.seen;
         if shown.is_some() {
-            self.start_indicator(ctx, line_at, meta.token_usage.marginal_input);
+            self.start_indicator(ctx, line_at, tokens);
         }
         Ok(())
     }
@@ -437,6 +441,7 @@ impl Live {
 
     fn start_indicator(&mut self, ctx: &mut Ctx, at: Mark, tokens: u64) {
         let mut ind = Indicator::new(ctx, at, tokens);
+        ind.remaining = self.meta.as_ref().and_then(|m| m.remaining_percent);
         let buf = self.buf;
         let tick = move |ctx: &mut Ctx| on_chat(ctx, buf, |c, ctx| c.draw_indicator(ctx));
         ind.timer = Some(ctx.every(indicator::TICK, tick));
@@ -452,9 +457,13 @@ impl Live {
             .meta
             .as_ref()
             .map_or(0, |m| m.token_usage.marginal_input);
+        let remaining = self.meta.as_ref().and_then(|m| m.remaining_percent);
         let mut b = Build::new();
         b.push("\n")
-            .styled(&indicator::line(0, false, tokens), indicator::FACE)
+            .styled(
+                &indicator::line_with_quota(0, false, tokens, remaining),
+                indicator::FACE,
+            )
             .push("\n");
         let t = ctx.text(self.buf)?;
         let at = self.cursor.at(t);
@@ -538,6 +547,7 @@ impl Live {
                 self.trouble.remove(METADATA);
                 if let Some(ind) = &mut self.indicator {
                     ind.tokens = m.token_usage.marginal_input;
+                    ind.remaining = m.remaining_percent;
                 }
                 let status = m.status;
                 self.meta = Some(m.clone());
