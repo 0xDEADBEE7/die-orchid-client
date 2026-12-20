@@ -12,13 +12,13 @@ The keys are in [keys.md](keys.md).
 
 `\o` or `M-x orchid` shows `*orchid-sessions*` in this window, never a split, laid out as seek (a list browser for Emacs, also unpublished) lays it out: the title centred in `─`, the search line, the columns `LABEL`, `STATUS` and `UPDATED`, and a row per session, the one changed last first. It's 78 columns wide, or the window's width if that's less, and a row wider than the window wraps at a word, as Emacs with `global-visual-line-mode` wraps it.
 
-- **LABEL** is the session's label, or else its agent and workspace (`default-die`), or else its id.
-- **STATUS** is `ACTIVE` while a chat is open on it and `IDLE` otherwise, with `•RUN` while it runs, wherever the turn was started, and `DEL` or `KILL` when it's marked.
-- **UPDATED** says how long ago it last changed.
+- **LABEL** is the session's label or, if blank, its id.
+- **STATUS** is `ACTIVE` while a chat is open and `IDLE` otherwise. `•RUN` indicates a known running turn. Marks show `DEL` or `KILL`.
+- **UPDATED** uses cached metadata and says `N/A` when the time is unknown.
 
 The selected row is highlighted, and no cursor is drawn. A window shows as many rows as fit under the six lines above them, 20 at most, and `No results` when there are none.
 
-It reads each session's `metadata.json` rather than running `orchid list`, so it opens at once, with times and order the Emacs client never had. A status that changes redraws it, and while a window shows it, it reads the sessions again every 2 s, so a turn you started from Emacs shows too. When the list changes under it, the selection stays on its session. It's read-only, and `:rebuild` brings it back with its query, selection and marks.
+The browser requires an Orchid CLI with indexed `list` and `labels`. It loads the 100 most recently active sessions asynchronously and fetches the next page as you approach the bottom. Search ranks all unarchived sessions locally, including those not yet loaded. Clearing search restores your position. `r` or `g` refreshes the snapshot and clears the search cache. Chat status changes still redraw the browser without polling the full store.
 
 ## A chat
 

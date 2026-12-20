@@ -57,8 +57,14 @@ pub enum Cmd {
         /// The session.
         id: String,
     },
-    /// `list`: `{"sessions":[{"id","label"}]}`, oldest first.
+    /// First activity-ordered page.
     List,
+    /// Continue an indexed snapshot.
+    ListPage(String),
+    /// All unarchived ids and labels.
+    Labels,
+    /// Full session, including metadata.
+    Get(String),
     /// `agent`: `{"agents":[{"name","prompt","connection","valid","error"?}]}`.
     Agent,
     /// `set ID [--label L] [--working-dir D]`: `{"id","updated":true}`.
@@ -82,7 +88,9 @@ impl Cmd {
             Cmd::Send { .. } => "send",
             Cmd::Stop { .. } => "stop",
             Cmd::Delete { .. } => "delete",
-            Cmd::List => "list",
+            Cmd::List | Cmd::ListPage(_) => "list",
+            Cmd::Labels => "labels",
+            Cmd::Get(_) => "get",
             Cmd::Agent => "agent",
             Cmd::Set { .. } => "set",
             Cmd::Version => "--version",
@@ -123,7 +131,9 @@ impl Cmd {
                 flag(&mut out, "--working-dir", dir(working_dir));
             }
             Cmd::Stop { id } | Cmd::Delete { id } => out.push(id.into()),
-            Cmd::List | Cmd::Agent | Cmd::Version => {}
+            Cmd::ListPage(token) => out.extend(["--cursor".into(), token.into()]),
+            Cmd::Get(id) => out.push(id.into()),
+            Cmd::List | Cmd::Labels | Cmd::Agent | Cmd::Version => {}
         }
         out
     }

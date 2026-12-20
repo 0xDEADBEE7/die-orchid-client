@@ -3,12 +3,7 @@
 //! session, the one changed last first, and a selected row you move with `j` and `k` and open
 //! with `RET`, which kills the browser. Every change draws it whole again, as seek did.
 //!
-//! A row is `LABEL` (the label, else `<agent>-<workspace>`, else the id), `STATUS` (`ACTIVE`
-//! while a chat is open on it, `IDLE` otherwise, with `•RUN` while it runs; `DEL` and `KILL` when
-//! marked) and `UPDATED` (how long ago). The rows come from every session's `metadata.json`
-//! ([`crate::refresh_sessions`]), where the Emacs client had `orchid list`'s ids and labels alone,
-//! so its UPDATED said `N/A`, its order was the creation order, and `•RUN` showed only for a
-//! session whose chat had ticked (A1).
+//! Pages and search candidates come from Orchid's index; only known sessions have times and running state.
 //!
 //! Keys, in normal state, as the owner's Emacs has them under Evil: `RET` open, `n` new, `q` quit,
 //! `r` and `g` refresh, `D` mark to delete, `S` mark to stop, `u` unmark, `x` run the marks, `/`
@@ -18,15 +13,11 @@
 //! emacs state: what you type filters, chars in order, `DEL` takes one back, `RET` and `Esc` keep
 //! the query and stop, `C-g` clears it.
 //!
-//! It stays current by itself: a session's status changing redraws it
-//! ([`Orchid::on_status_change`]), and while a window shows it, the shared poll's 2 s tick reads
-//! the sessions again, to see what changed elsewhere, as a turn you started from Emacs. A redraw
-//! over a changed list keeps the selection on its session. Killing it stops both. A restart
-//! brings it back as it was: the query, the selection, the marks.
+mod index;
+use index::{Candidate, Index, refresh};
 
 use crate::cli::{Cmd, Outcome};
 use crate::parse::{agent_name, relative_time, truncate_width, workspace_name};
-use crate::poll::{self, Polling};
 use crate::seek::{self, Line, View};
 use crate::store::Metadata;
 use crate::{Kind, Orchid, StatusWatch, chat, face};
@@ -38,7 +29,6 @@ use die_core::{
 use jiff::Timestamp;
 use std::ops::Range;
 use std::path::Path;
-use std::time::Duration;
 
 /// The buffer's name.
 pub const BUFFER: &str = "*orchid-sessions*";
@@ -50,9 +40,6 @@ pub const SEARCH_MODE: &str = "orchid-session-browser-search";
 pub const MAX_ROW_WIDTH: usize = 78;
 /// The title, centred in the title bar.
 const TITLE: &str = " Orchid Sessions ";
-/// How long a scan of the sessions counts as still running, so a tick doesn't start another;
-/// past it, one that never came back is given up on.
-const SCAN_WAIT: Duration = Duration::from_secs(30);
 
 // ------------------------------------------------------------------ rows
 
@@ -81,14 +68,6 @@ impl Row {
             active,
             updated_at: meta.updated_at,
         }
-    }
-
-    /// Whether `query` picks it: its chars in order, in its label, its status and its raw
-    /// `updated_at` (`orchid-session-browser--filter`).
-    fn matches(&self, query: &str) -> bool {
-        let updated = self.updated_at.map(|t| t.to_string()).unwrap_or_default();
-        let status = status_string(self.active, self.running);
-        fuzzy_match(query, &format!("{}{status}{updated}", self.label))
     }
 }
 
@@ -122,32 +101,7 @@ pub fn status_string(active: bool, running: bool) -> &'static str {
 /// Whether every char of `query` is in `text`, in order, whatever the case
 /// (`orchid-browser--fuzzy-match`).
 pub fn fuzzy_match(query: &str, text: &str) -> bool {
-    let text = text.to_lowercase();
-    let mut rest = text.chars();
-    query
-        .to_lowercase()
-        .chars()
-        .all(|q| rest.by_ref().any(|c| c == q))
-}
-
-/// The rows, in the browser's order (`orchid-session-browser--sort-sessions`).
-fn rows(o: &Orchid, ctx: &Ctx) -> Vec<Row> {
-    let mut rows: Vec<Row> = o
-        .sessions()
-        .values()
-        .map(|s| Row::of(s, o.chat_buffer(ctx, &s.id).is_some()))
-        .collect();
-    rows.sort_by(newest_first);
-    rows
-}
-
-/// The browser's order: the session changed last first, those with no time last, and ties by id.
-fn newest_first(a: &Row, b: &Row) -> std::cmp::Ordering {
-    let by_time = match (a.updated_at, b.updated_at) {
-        (Some(x), Some(y)) => y.cmp(&x),
-        (x, y) => x.is_none().cmp(&y.is_none()),
-    };
-    by_time.then_with(|| a.id.cmp(&b.id))
+    index::score(&query.to_lowercase(), text).is_some()
 }
 
 /// What a mark does.
@@ -236,11 +190,10 @@ struct Browser {
     drawn: Option<u64>,
     /// Whether a redraw is queued.
     pending: bool,
-    /// The scan running for it, and when it started.
-    scan: Option<(Sub, Duration)>,
-    /// Its subscriptions, which go with it.
+    index: Index,
+    unfiltered: Option<(usize, usize)>,
+    opening: Option<Sub>,
     watch: Option<StatusWatch>,
-    polling: Option<Polling>,
 }
 
 /// Searching: keys over the browser's, the Emacs client's `orchid-session-browser-search-map`.
@@ -249,12 +202,10 @@ struct Search;
 impl Mode for Search {}
 
 impl Mode for Browser {
-    /// Hear of status changes, and look at the sessions on the shared poll.
     fn on_enable(&mut self, buf: BufferId, ctx: &mut Ctx) -> Result {
         let watch =
             ctx.with_ext(|o: &mut Orchid, _| o.on_status_change(move |ctx, _| schedule(ctx, buf)))?;
         self.watch = Some(watch);
-        self.polling = Some(poll::subscribe(ctx, move |ctx| tick(ctx, buf))?);
         Ok(())
     }
 
@@ -315,12 +266,25 @@ impl Browser {
         }
     }
 
-    /// Draw the browser for `all`, the rows, at the size of the window showing it, and say
-    /// what a restart keeps of it.
-    fn draw(&mut self, ctx: &mut Ctx, buf: BufferId, all: &[Row], now: Timestamp) -> Result<Value> {
+    fn query_changed(&mut self) {
+        self.on = None;
+        if self.query.is_empty() {
+            if let Some(position) = self.unfiltered.take() {
+                (self.selected, self.scroll) = position;
+            }
+        } else {
+            self.unfiltered.get_or_insert((self.selected, self.scroll));
+            (self.selected, self.scroll) = (0, 0);
+        }
+    }
+
+    fn draw(&mut self, ctx: &mut Ctx, buf: BufferId, now: Timestamp) -> Result<Value> {
         self.pending = false;
+        if self.index.waiting(&self.query) {
+            return Ok(self.kept());
+        }
         let (width, body) = size(ctx, buf);
-        let rows = seek::filtered(all, &self.query, |q, r| r.matches(q));
+        let rows = self.index.rows(&self.query);
         if let Some(on) = self.on.take()
             && rows.get(self.selected).is_none_or(|r| r.id != on)
             && let Some(i) = rows.iter().position(|r| r.id == on)
@@ -340,8 +304,15 @@ impl Browser {
             selected: self.selected,
             scroll: self.scroll,
         };
-        let line = |r: &&Row, _, _| entry_line(r, self.mark(&r.id), now);
-        let lines: Vec<Line> = seek::render(&view, &rows, width, body, line)
+        let lines = ctx.with_ext(|o: &mut Orchid, ctx| {
+            seek::render(&view, &rows, width, body, |c: &&Candidate, _, _| {
+                entry_line(&c.row(o, ctx), self.mark(&c.id), now)
+            })
+        })?;
+        if self.query.is_empty() {
+            self.index.prefetch(ctx, buf, self.scroll + shown)?;
+        }
+        let lines: Vec<Line> = lines
             .into_iter()
             .map(|l| l.truncated(MAX_ROW_WIDTH))
             .collect();
@@ -384,6 +355,7 @@ impl Browser {
             "searching": self.searching,
             "selected": self.selected,
             "scroll": self.scroll,
+            "unfiltered": self.unfiltered,
             "marks": marks,
         })
     }
@@ -399,6 +371,9 @@ impl Browser {
         };
         let number = |k| state.get(k).and_then(Value::as_u64).unwrap_or(0) as usize;
         self.query = text("query");
+        self.unfiltered = state
+            .get("unfiltered")
+            .and_then(|v| serde_json::from_value(v.clone()).ok());
         self.searching = state.get("searching").and_then(Value::as_bool) == Some(true);
         (self.selected, self.scroll) = (number("selected"), number("scroll"));
         let marks = state.get("marks").and_then(Value::as_array);
@@ -437,8 +412,7 @@ fn quiet<T>(r: std::result::Result<T, Checkout>) -> Result<Option<T>> {
 /// Draw the browser in `buf` again, now. Nothing if it's gone.
 fn redraw(ctx: &mut Ctx, buf: BufferId) -> Result {
     let now = Timestamp::now();
-    let all = ctx.with_ext(|o: &mut Orchid, ctx| rows(o, ctx))?;
-    let kept = quiet(ctx.with_mode(buf, |b: &mut Browser, ctx| b.draw(ctx, buf, &all, now)))?;
+    let kept = quiet(ctx.with_mode(buf, |b: &mut Browser, ctx| b.draw(ctx, buf, now)))?;
     if let Some(kept) = kept {
         let kept = kept?;
         ctx.with_ext(|o: &mut Orchid, _| o.track(buf, Kind::Browser, kept))?;
@@ -450,36 +424,6 @@ fn redraw(ctx: &mut Ctx, buf: BufferId) -> Result {
 fn schedule(ctx: &mut Ctx, buf: BufferId) -> Result {
     quiet(ctx.with_mode(buf, |b: &mut Browser, ctx| b.schedule(ctx, buf)))?;
     Ok(())
-}
-
-/// Read every session's `metadata.json` again in a job, then redraw. The browser keeps the job,
-/// so a kill forgets it.
-fn refresh(ctx: &mut Ctx, buf: BufferId) -> Result {
-    let done = move |ctx: &mut Ctx| {
-        quiet(ctx.with_mode(buf, |b: &mut Browser, _| b.scan = None))?;
-        schedule(ctx, buf)
-    };
-    let scan = crate::refresh_sessions(ctx, done)?;
-    let started = ctx.now();
-    quiet(ctx.with_mode(buf, |b: &mut Browser, _| b.scan = Some((scan, started))))?;
-    Ok(())
-}
-
-/// The shared poll's tick: while a window shows the browser and no scan is out, scan.
-fn tick(ctx: &mut Ctx, buf: BufferId) -> Result {
-    let shown = ctx
-        .window_list()
-        .iter()
-        .any(|w| ctx.window_buffer(*w) == Some(buf));
-    let now = ctx.now();
-    let out = |b: &mut Browser, _: &mut Ctx| {
-        let scanning = b.scan.as_ref();
-        scanning.is_some_and(|(_, at)| now.saturating_sub(*at) < SCAN_WAIT)
-    };
-    match quiet(ctx.with_mode(buf, out))? {
-        Some(false) if shown => refresh(ctx, buf),
-        _ => Ok(()),
-    }
 }
 
 /// Make `buf` the browser: read-only, its lines wrapped at words, no cursor drawn, no undo, and the
@@ -502,13 +446,8 @@ pub fn show(ctx: &mut Ctx) -> Result {
     };
     prepare(ctx, buf)?;
     ctx.show(buf, ShowIn::Current)?;
-    let known = ctx.with_ext(|o: &mut Orchid, _| !o.sessions().is_empty())?;
-    if known {
-        redraw(ctx, buf)?;
-    } else {
-        let kept = ctx.with_mode(buf, |b: &mut Browser, _| b.kept())?;
-        ctx.with_ext(|o: &mut Orchid, _| o.track(buf, Kind::Browser, kept))?;
-    }
+    let kept = ctx.with_mode(buf, |b: &mut Browser, _| b.kept())?;
+    ctx.with_ext(|o: &mut Orchid, _| o.track(buf, Kind::Browser, kept))?;
     refresh(ctx, buf)
 }
 
@@ -579,13 +518,37 @@ fn select(ctx: &mut Ctx, args: &Args) -> Result {
         return Ok(());
     };
     let open = ctx.with_ext(|o: &mut Orchid, ctx| o.chat_buffer(ctx, &id))?;
-    match open {
-        Some(chat) => {
-            ctx.show(chat, ShowIn::Current)?;
-        }
-        None => chat::open(ctx, &id)?,
+    if let Some(chat) = open {
+        ctx.show(chat, ShowIn::Current)?;
+        ctx.kill(buf);
+        return Ok(());
     }
-    ctx.kill(buf);
+    let cmd = Cmd::Get(id.clone());
+    let done = move |ctx: &mut Ctx, out: Outcome| {
+        ctx.with_mode(buf, |b: &mut Browser, _| b.opening = None)?;
+        if ctx.focused_buffer() != Some(buf) {
+            return Ok(());
+        }
+        let meta = out.map_err(|e| e.to_string()).and_then(|mut value| {
+            serde_json::from_value::<Metadata>(
+                value.get_mut("metadata").map(Value::take).unwrap_or(value),
+            )
+            .map_err(|e| e.to_string())
+        });
+        match meta {
+            Ok(meta) if meta.id == id => {
+                chat::open_metadata(ctx, meta)?;
+                ctx.kill(buf);
+            }
+            Ok(_) => ctx.messages.push("Unexpected session id".into()),
+            Err(e) => ctx
+                .messages
+                .push(format!("Failed to open session {id}: {e}")),
+        }
+        Ok(())
+    };
+    let job = crate::cli(ctx)?.run(ctx, cmd, None, done);
+    ctx.with_mode(buf, |b: &mut Browser, _| b.opening = Some(job))?;
     Ok(())
 }
 
@@ -611,7 +574,7 @@ fn quit(ctx: &mut Ctx, args: &Args) -> Result {
 /// `r` and `g`: stop searching, and read the sessions again.
 fn refresh_command(ctx: &mut Ctx, args: &Args) -> Result {
     let buf = target(ctx, args)?;
-    change(ctx, args, |b, ctx, buf| b.leave_search(ctx, buf))?;
+    ctx.with_mode(buf, |b: &mut Browser, ctx| b.leave_search(ctx, buf))?;
     refresh(ctx, buf)
 }
 
@@ -632,8 +595,8 @@ fn mark_kill(ctx: &mut Ctx, args: &Args) -> Result {
         return Ok(());
     };
     let running =
-        ctx.with_ext(|o: &mut Orchid, _| o.session(&id).is_some_and(|s| s.status.is_running()))?;
-    if !running {
+        ctx.with_ext(|o: &mut Orchid, _| o.session(&id).map(|s| s.status.is_running()))?;
+    if running == Some(false) {
         ctx.messages
             .push("Session has no running process to kill".into());
         return Ok(());
@@ -736,17 +699,14 @@ fn marks_done(
         said.push(format!("{failed} failed"));
     }
     let said = said.join(", ");
-    let shown = move |ctx: &mut Ctx| {
-        redraw(ctx, buf)?;
-        ctx.messages.push(said);
-        Ok(())
-    };
-    crate::refresh_sessions(ctx, shown)?.detach();
-    Ok(())
+    ctx.messages.push(said);
+    refresh(ctx, buf)
 }
 
 /// `/` and `a`: search (`orchid-session-browser-search`).
 fn search(ctx: &mut Ctx, args: &Args) -> Result {
+    let buf = target(ctx, args)?;
+    ctx.with_mode(buf, |b: &mut Browser, ctx| b.index.labels(ctx, buf))??;
     change(ctx, args, |b, ctx, buf| {
         if !b.searching {
             b.searching = true;
@@ -755,11 +715,11 @@ fn search(ctx: &mut Ctx, args: &Args) -> Result {
     })
 }
 
-/// `d`, and `C-g` while searching: clear the query, go back to the first row, and stop searching.
+/// Clear the query and restore the paginated selection.
 fn search_clear(ctx: &mut Ctx, args: &Args) -> Result {
     change(ctx, args, |b, ctx, buf| {
         b.query.clear();
-        (b.selected, b.scroll, b.on) = (0, 0, None);
+        b.query_changed();
         b.leave_search(ctx, buf);
     })
 }
@@ -776,7 +736,7 @@ fn search_insert(ctx: &mut Ctx, args: &Args) -> Result {
     };
     change(ctx, args, |b, _, _| {
         b.query.push_str(&typed);
-        b.on = None;
+        b.query_changed();
     })
 }
 
@@ -784,7 +744,7 @@ fn search_insert(ctx: &mut Ctx, args: &Args) -> Result {
 fn search_backspace(ctx: &mut Ctx, args: &Args) -> Result {
     change(ctx, args, |b, _, _| {
         if b.query.pop().is_some() {
-            b.on = None;
+            b.query_changed();
         }
     })
 }
@@ -965,12 +925,6 @@ mod tests {
         assert!(!fuzzy_match("pmd", "default-my-app"));
         assert!(fuzzy_match("", "anything"));
         assert!(!fuzzy_match("x", ""));
-        let mut r = row("alpha");
-        r.running = true;
-        r.updated_at = Some("2026-07-22T01:16:46Z".parse().unwrap());
-        assert!(r.matches("arun"), "the status counts");
-        assert!(r.matches("a2026"), "and the raw time");
-        assert!(!r.matches("active"));
     }
 
     #[test]
@@ -1015,16 +969,9 @@ mod tests {
     }
 
     #[test]
-    fn rows_go_newest_first_and_untimed_last() {
-        let at = |s: &str| Some(s.parse::<Timestamp>().unwrap());
-        let mut rs = [row("none"), row("old"), row("new"), row("tie")];
-        rs[0].id = "a".into();
-        (rs[1].id, rs[1].updated_at) = ("b".into(), at("2026-07-01T00:00:00Z"));
-        (rs[2].id, rs[2].updated_at) = ("d".into(), at("2026-07-02T00:00:00Z"));
-        (rs[3].id, rs[3].updated_at) = ("c".into(), at("2026-07-02T00:00:00Z"));
-        rs.sort_by(newest_first);
-        let labels: Vec<&str> = rs.iter().map(|r| r.label.as_str()).collect();
-        assert_eq!(labels, ["tie", "new", "old", "none"]);
+    fn compact_matches_rank_first() {
+        assert!(index::score("ab", "ab") < index::score("ab", "abc"));
+        assert!(index::score("ab", "cab") < index::score("ab", "axb"));
     }
 
     #[test]
@@ -1068,7 +1015,7 @@ mod tests {
         assert_eq!(
             kept,
             json!({"query": "dm", "searching": true, "selected": 3, "scroll": 1,
-                   "marks": [["s1", "kill"], ["s2", "kill"]]})
+                   "unfiltered":null,"marks": [["s1", "kill"], ["s2", "kill"]]})
         );
         let mut again = Browser::default();
         again.take(&kept);

@@ -1226,6 +1226,17 @@ pub fn open(ctx: &mut Ctx, session_id: &str) -> Result {
     }
     let meta = store::read_metadata(&env.root, session_id)
         .map_err(|e| Error::Msg(format!("Failed to open session {session_id}: {e}")))?;
+    open_metadata(ctx, meta)
+}
+
+pub(crate) fn open_metadata(ctx: &mut Ctx, meta: Metadata) -> Result {
+    let session_id = &meta.id;
+    let (open, env) =
+        ctx.with_ext(|o: &mut Orchid, ctx| (o.chat_buffer(ctx, session_id), Env::of(o)))?;
+    if let Some(buf) = open {
+        ctx.show(buf, ShowIn::Current)?;
+        return Ok(());
+    }
     ctx.with_ext(|o: &mut Orchid, ctx| o.update_session(ctx, meta.clone()))?;
     let restored = restore_events(&env, session_id)?;
     let count = restored.events.len();

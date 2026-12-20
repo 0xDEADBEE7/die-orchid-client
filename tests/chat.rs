@@ -706,6 +706,7 @@ fn c_c_c_q_closes_and_c_c_c_l_or_s_tab_go_to_the_browser() {
     assert!(!format!("{d:?}").contains("orchid-chat"), "{d:?}");
     // The browser, in this window, and the chat stays.
     let w = h.focused().unwrap();
+    fake.reply("list", Reply::ok(r#"{"sessions":[],"cursor":null}"#));
     for k in ["<C-c><C-l>", "<S-Tab>"] {
         assert!(keys(&mut h, k).is_empty(), "{k}");
         let shown = h.window_buffer(w).and_then(|s| h.buffer_name(s));
@@ -718,7 +719,10 @@ fn c_c_c_q_closes_and_c_c_c_l_or_s_tab_go_to_the_browser() {
     assert!(h.kill(browser));
     assert!(keys(&mut h, "<C-c><C-q>").is_empty());
     assert!(!h.is_live(b));
-    assert!(fake.calls().is_empty(), "the session goes on");
+    assert!(
+        fake.calls().iter().all(|call| call.command() == "list"),
+        "the session goes on"
+    );
     h.run_until_idle();
     let tracked = h
         .with_ext(|o: &mut Orchid, ctx| o.chat_buffer(ctx, ID))

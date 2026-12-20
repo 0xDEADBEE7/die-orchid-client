@@ -346,6 +346,15 @@ fn the_browser_a_hidden_chat_a_new_one_and_a_gone_one_come_back_twice() {
         m.write(root.path());
         fixtures::append(root.path(), id, &[fixtures::message("e1", "user", "hello")]);
     }
+    let index = |fake: &FakeRunner| {
+        let reply = Reply::ok(
+            &json!({"sessions":[{"id":ID,"label":"alpha"},{"id":OTHER,"label":"beta"}]})
+                .to_string(),
+        );
+        fake.reply("list", reply.clone());
+        fake.reply("labels", reply);
+    };
+    index(&first);
     let mut h = up(&root, &state, &first);
     let (notes, left) = h.open_text("notes", "").unwrap();
     let right = h.split_window(left, Side::Right).unwrap();
@@ -368,6 +377,7 @@ fn the_browser_a_hidden_chat_a_new_one_and_a_gone_one_come_back_twice() {
     std::fs::remove_dir_all(store::session_dir(root.path(), GONE)).unwrap();
     let fake = FakeRunner::new();
     creates(&fake, &root, NEW, &work);
+    index(&fake);
     let mut again = up(&root, &state, &fake);
     for round in ["first", "second"] {
         let h = &mut again;

@@ -19,11 +19,11 @@ In normal state, as Evil has its keys:
 | `u` | Take the mark off. |
 | `x` | Run the marks (below). |
 | `/`, `a` | Search (below). |
-| `d` | Clear the search and go back to the first row. |
+| `d` | Clear the search and restore the previous position. |
 
 **Running the marks.** `x` asks `Execute N marked operation(s)? (yes or no)`, which wants `yes` or `no` typed out, in any case but with nothing around it, as `yes-or-no-p` does, so a bare `RET` asks again. Then it deletes and stops each in turn, in the order you marked them, keeps the marks that failed (`*Orchid Log*` says why), reads the sessions again and says what it did: `Deleted 1 session, Killed 1 process, 1 failed`.
 
-**Searching.** What you type filters the rows, its characters in that order, in any case, in the label, the status (`run` finds the running ones) or the time it changed. Every printable key goes into the query, `j` and `q` too. `DEL` takes one back, `RET` and `Esc` stop with the query kept, and `C-g` clears it.
+**Searching.** Type characters in order, in any case, to match labels across all sessions (ids for unlabelled sessions). Every printable key goes into the query, `j` and `q` too. `DEL` takes one back, `RET` and `Esc` stop with the query kept, and `C-g` clears it.
 
 ## Chat
 

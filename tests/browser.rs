@@ -17,6 +17,24 @@ use die_vim::Vim;
 use jiff::{SignedDuration, Timestamp};
 
 fn harness(root: &TempRoot, fake: &FakeRunner) -> (Harness, BufferId) {
+    for cmd in ["list", "labels"] {
+        let path = root.path().to_owned();
+        fake.on(cmd, move |_| {
+            let mut all = store::scan(&path);
+            all.sort_by_key(|s| std::cmp::Reverse(s.updated_at));
+            let sessions: Vec<_> = all
+                .iter()
+                .map(|s| json!({"id":s.id,"label":s.label}))
+                .collect();
+            Reply::ok(&json!({"sessions":sessions,"cursor":null}).to_string())
+        });
+    }
+    let path = root.path().to_owned();
+    fake.on("get", move |call| {
+        let meta =
+            std::fs::read_to_string(store::metadata_path(&path, &call.strings()[3])).unwrap();
+        Reply::ok(&format!(r#"{{"metadata":{meta},"events":[]}}"#))
+    });
     let orchid = Orchid::for_tests(root.path(), fake.clone());
     let mut h = Harness::new(vec![Box::new(Vim::default()), Box::new(orchid)]).unwrap();
     let (notes, _) = h.open_text("notes", "").unwrap();
@@ -42,6 +60,9 @@ fn session(root: &TempRoot, id: &str, label: Option<&str>, status: &str, minutes
 
 /// `orchid`, as `\o` runs it, and everything it started.
 fn orchid(h: &mut Harness) -> BufferId {
+    // Exercise the extra columns with metadata already known to the client.
+    h.with_ext(|o: &mut Orchid, ctx| o.replace_sessions(ctx, store::scan(o.root())))
+        .unwrap();
     h.run("orchid", &Args::default()).unwrap();
     h.run_until_idle();
     h.find_buffer(BUFFER).expect("the browser")
@@ -108,7 +129,7 @@ fn the_browser_draws_seeks_layout_at_78_columns_in_this_window() {
         &rule(78),
         &row("beta", "IDLE•RUN", "just now"),
         &row("alpha-chat", "ACTIVE", "5 minutes ago"),
-        &row("developer-die", "IDLE", "3 hours ago"),
+        &row("s-gamma", "IDLE", "3 hours ago"),
         &row("a very long label that goes ..", "IDLE", "2 days ago"),
     ];
     let screen = lines(&mut h);
@@ -140,10 +161,8 @@ fn the_browser_draws_seeks_layout_at_78_columns_in_this_window() {
     let s = t.settings();
     assert!(s.read_only && !s.cursor_visible && s.wrap == Wrap::Word);
     assert!(!t.modified());
-    assert!(
-        fake.calls().is_empty(),
-        "the browser reads files, not the CLI"
-    );
+    assert_eq!(fake.calls().len(), 1);
+    assert_eq!(fake.calls()[0].command(), "list");
     // A user edit is refused; the browser's own go in.
     let edit = h
         .text_mut(buf)
@@ -157,6 +176,56 @@ fn the_browser_draws_seeks_layout_at_78_columns_in_this_window() {
     assert_eq!(h.find_buffer(BUFFER), None);
     assert!(h.focused_buffer().is_some_and(|b| b == notes || b == chat));
     assert_eq!(h.window_list().len(), 1);
+}
+
+#[test]
+fn indexed_pages_and_global_search_are_independent() {
+    let root = TempRoot::new("browser-index");
+    let fake = FakeRunner::new();
+    let (mut h, _) = harness(&root, &fake);
+    fake.on("list", |call| {
+        let args = call.strings();
+        match &args[3..] {
+            [] => {
+                let sessions: Vec<_> = (0..100)
+                    .map(|i| json!({"id":format!("recent-{i}")}))
+                    .collect();
+                Reply::ok(&json!({"sessions":sessions,"cursor":"opaque+/="}).to_string())
+            }
+            [flag, token] if flag == "--cursor" && token == "opaque+/=" => {
+                Reply::ok(r#"{"sessions":[{"id":"older"}],"cursor":null}"#)
+            }
+            _ => Reply::error("unexpected arguments"),
+        }
+    });
+    fake.reply("labels", Reply::ok(r#"{"sessions":[{"id":"slow","label":"a--b"},{"id":"one","label":"AB"},{"id":"two","label":"AB"},{"id":"fallback","label":null}]}"#));
+    fake.reply("get", Reply::error("archived"));
+    h.run("orchid", &Args::default()).unwrap();
+    h.run_until_idle();
+    let buf = h.find_buffer(BUFFER).unwrap();
+    assert_eq!(fake.calls().len(), 1);
+    keys(&mut h, &"j".repeat(96));
+    assert_eq!(fake.calls().len(), 2);
+    keys(&mut h, "jjjjjj");
+    assert!(selected(&mut h, buf).starts_with("older"));
+    keys(&mut h, "/ab<CR>");
+    assert!(selected(&mut h, buf).starts_with("AB"));
+    keys(&mut h, "j<CR>");
+    assert_eq!(fake.argvs()[3][2..], ["get", "two"]);
+    keys(&mut h, "d");
+    assert!(selected(&mut h, buf).starts_with("older"));
+    keys(&mut h, "/fall");
+    assert!(selected(&mut h, buf).starts_with("fallback"));
+    keys(&mut h, "<C-g>");
+    assert_eq!(fake.calls().len(), 4);
+    keys(&mut h, "g/ab");
+    assert_eq!(
+        fake.calls()
+            .iter()
+            .filter(|c| c.command() == "labels")
+            .count(),
+        2
+    );
 }
 
 #[test]
@@ -220,6 +289,8 @@ fn r_and_g_read_the_sessions_again_and_q_quits() {
     session(&root, "s1", Some("first"), "idle", 10);
     let buf = orchid(&mut h);
     session(&root, "s2", Some("second"), "idle", 0);
+    h.with_ext(|o: &mut Orchid, ctx| o.replace_sessions(ctx, store::scan(o.root())))
+        .unwrap();
     keys(&mut h, "r");
     assert_eq!(lines(&mut h)[6], row("second", "IDLE", "just now"));
     std::fs::remove_dir_all(store::session_dir(root.path(), "s2")).unwrap();
@@ -298,7 +369,7 @@ fn marks_run_only_once_yes_is_typed_out_and_failed_ones_stay() {
     assert_eq!(h.prompt_text(), None);
     keys(&mut h, "x");
     keys(&mut h, "no<CR>");
-    assert!(fake.calls().is_empty(), "nothing ran");
+    assert_eq!(fake.calls().len(), 1, "no marks ran");
     assert_eq!(lines(&mut h)[6], row("a", "DEL", "1 minute ago"));
     // yes: each in turn, in the order they were marked.
     fake.on("delete", deletes(&root));
@@ -315,7 +386,10 @@ fn marks_run_only_once_yes_is_typed_out_and_failed_ones_stay() {
             id.into(),
         ]
     };
-    assert_eq!(fake.argvs(), [argv("delete", "s-a"), argv("stop", "s-b")]);
+    assert_eq!(
+        fake.argvs()[1..3],
+        [argv("delete", "s-a"), argv("stop", "s-b")]
+    );
     assert_eq!(last(&h), "Deleted 1 session, 1 failed");
     let screen = lines(&mut h);
     assert_eq!(
@@ -363,17 +437,11 @@ fn search_filters_chars_in_order_and_keeps_or_clears_its_query() {
     assert_eq!(lines(&mut h)[6], "No results");
     keys(&mut h, "<BS>");
     assert_eq!(lines(&mut h)[2], "dvp");
-    // The status counts: `run` finds the running one.
     keys(&mut h, "<BS><BS><BS>run");
-    assert_eq!(
-        lines(&mut h)[6],
-        row("developer-api", "IDLE•RUN", "2 minutes ago")
-    );
-    // RET stops, keeping the query: j moves again. (notes has a `d` and an `e` in its IDLE, and
-    // its time a `-`, but no `d` after it.)
-    keys(&mut h, "<BS><BS><BS>-d<CR>");
+    assert_eq!(lines(&mut h)[6], "No results");
+    keys(&mut h, "<BS><BS><BS>de<CR>");
     let screen = lines(&mut h);
-    assert_eq!(screen[2], "-d");
+    assert_eq!(screen[2], "de");
     let two = [
         row("default-die", "IDLE", "1 minute ago"),
         row("developer-api", "IDLE•RUN", "2 minutes ago"),
@@ -389,7 +457,7 @@ fn search_filters_chars_in_order_and_keeps_or_clears_its_query() {
     assert!(selected(&mut h, buf).starts_with("developer-api"));
     // a searches too; Esc stops as RET does, and q there was a letter.
     keys(&mut h, "aq<Esc>");
-    assert_eq!(lines(&mut h)[2], "-dq");
+    assert_eq!(lines(&mut h)[2], "deq");
     assert_eq!(lines(&mut h)[6], "No results");
     assert!(h.find_buffer(BUFFER).is_some());
     // d clears it, and goes back to the first row.
@@ -401,8 +469,8 @@ fn search_filters_chars_in_order_and_keeps_or_clears_its_query() {
     // C-g clears it too, while searching.
     keys(&mut h, "jj/no<C-g>");
     assert_eq!(lines(&mut h)[2], "");
-    assert!(selected(&mut h, buf).starts_with("default-die"));
-    keys(&mut h, "j");
+    assert!(selected(&mut h, buf).starts_with("notes"));
+    keys(&mut h, "k");
     assert!(
         selected(&mut h, buf).starts_with("developer-api"),
         "searching stopped"
@@ -420,14 +488,18 @@ fn a_status_that_changes_redraws_it_while_it_lives() {
     let mut b = session(&root, "s-b", Some("b"), "idle", 2);
     let buf = orchid(&mut h);
     let period = |h: &mut Harness| h.with_ext(|o: &mut Orchid, _| o.poll.period()).unwrap();
-    assert_eq!(period(&mut h), Some(SLOW));
+    assert_eq!(period(&mut h), None);
     keys(&mut h, "j");
     assert!(selected(&mut h, buf).starts_with('b'));
-    // A turn starts elsewhere, as from Emacs: the next slow tick sees it.
+    // External activity only changes the snapshot on refresh.
     b.status = "running".into();
     b.updated_at = ago(0);
     b.write(root.path());
     h.advance(SLOW);
+    assert!(lines(&mut h)[6].starts_with('a'));
+    h.with_ext(|o: &mut Orchid, ctx| o.replace_sessions(ctx, store::scan(o.root())))
+        .unwrap();
+    keys(&mut h, "g");
     let screen = lines(&mut h);
     assert_eq!(screen[6], row("b", "IDLE•RUN", "just now"));
     assert!(
@@ -612,11 +684,12 @@ fn n_asks_for_a_valid_agent_and_starts_in_the_browsers_directory() {
     assert_eq!(
         argvs,
         [
+            vec!["list"],
             vec!["agent"],
             vec!["create", "--agent", "default", "--working-dir", &shown],
         ]
     );
-    assert_eq!(fake.calls()[1].cwd.as_deref(), Some(dir.as_path()));
+    assert_eq!(fake.calls()[2].cwd.as_deref(), Some(dir.as_path()));
 }
 
 #[test]
@@ -627,7 +700,9 @@ fn a_restart_brings_it_back_working_with_its_query_selection_and_marks() {
     session(&root, "s-a", Some("alpha"), "idle", 1);
     session(&root, "s-b", Some("beta"), "idle", 2);
     session(&root, "s-c", Some("gamma"), "idle", 3);
-    let buf = orchid(&mut h);
+    h.run("orchid", &Args::default()).unwrap();
+    h.run_until_idle();
+    let buf = h.find_buffer(BUFFER).unwrap();
     keys(&mut h, "jD/a");
     let before = lines(&mut h);
     assert_eq!(before[2], "a");
@@ -650,10 +725,10 @@ fn a_restart_brings_it_back_working_with_its_query_selection_and_marks() {
     // Still searching, and its keys work.
     keys(&mut again, "l");
     assert_eq!(lines(&mut again)[2], "al");
-    keys(&mut again, "<CR>k");
+    keys(&mut again, "<CR>djjk");
     assert!(selected(&mut again, buf2).starts_with("beta"));
     let poll = again.with_ext(|o: &mut Orchid, _| o.poll.period()).unwrap();
-    assert_eq!(poll, Some(SLOW), "following again");
+    assert_eq!(poll, None);
     let s = again.text(buf2).unwrap().settings();
     assert!(s.read_only && !s.cursor_visible);
 }
