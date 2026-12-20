@@ -6,7 +6,9 @@
 
 use die_test_cap as _;
 
-use die_core::{Args, BufferId, Deco, Harness, State, WindowId, parse_keys};
+use die_core::{
+    Args, BufferId, Deco, Harness, Input, Key, KeyEvent, Mods, State, WindowId, parse_keys,
+};
 use die_orchid_client::chat::{self, SLASH};
 use die_orchid_client::cli::{FakeRunner, Reply};
 use die_orchid_client::fixtures::{self, AT, MARGINAL, Meta, TempRoot};
@@ -70,6 +72,14 @@ fn rows(h: &mut Harness) -> Vec<String> {
 fn keys(h: &mut Harness, k: &str) -> Vec<String> {
     let log = h.type_keys(k).unwrap();
     log.into_iter().flat_map(|k| k.errors).collect()
+}
+
+fn shift(h: &mut Harness, key: Key) {
+    let event = KeyEvent::press(key).mods(Mods {
+        shift: true,
+        ..Mods::default()
+    });
+    assert!(h.send(Input::Key(event)).is_empty(), "{key:?}");
 }
 
 /// Put the cursor on the `n`th `needle`, from 0.
@@ -487,6 +497,158 @@ fn a_results_files_are_sections_inside_it() {
 }
 
 #[test]
+fn shift_tab_collapses_nested_sections_and_preserves_the_draft() {
+    let root = TempRoot::new("collapse-all");
+    let fake = FakeRunner::new();
+    let events = [
+        fixtures::message("u", "user", "question\nexpanded user detail"),
+        fixtures::tool_result("r", "c1", json!({"./a.rs": "expanded file detail"})),
+    ];
+    let (mut h, b, w) = opened(&root, &fake, &events);
+    assert!(keys(&mut h, "iunsent<Tab>draft<Esc>").is_empty());
+    let collapsed = rows(&mut h);
+    let expand = |h: &mut Harness, needle| {
+        on(h, b, w, needle, 0);
+        assert!(keys(h, "<Tab>").is_empty());
+    };
+    expand(&mut h, "[user]");
+    expand(&mut h, "[tool]");
+    expand(&mut h, "[rslt]");
+    expand(&mut h, "[./a.rs]");
+    let shown = rows(&mut h);
+    assert!(shown.iter().any(|r| r == "expanded user detail"));
+    assert!(shown.iter().any(|r| r == "expanded file detail"));
+    let before = text(&h, b);
+    let tool = before.find("[tool]").unwrap();
+    on(&mut h, b, w, "expanded file detail", 0);
+    shift(&mut h, Key::Tab);
+    assert_eq!(h.focused_buffer(), Some(b));
+    assert_eq!(rows(&mut h), collapsed);
+    assert_eq!(cursor(&h, b, w), tool);
+    assert!(h.text(b).unwrap().screen_pos(w, tool).is_some());
+    shift(&mut h, Key::Tab);
+    assert_eq!(rows(&mut h), collapsed);
+    assert_eq!(cursor(&h, b, w), tool);
+
+    // Reopening the outer sections doesn't reopen their descendants.
+    expand(&mut h, "[tool]");
+    assert!(!rows(&mut h).iter().any(|r| r.starts_with("[./a.rs]")));
+    expand(&mut h, "[rslt]");
+    let shown = rows(&mut h);
+    assert!(shown.iter().any(|r| r == "[./a.rs]"));
+    assert!(!shown.iter().any(|r| r == "expanded file detail"));
+
+    on(&mut h, b, w, "draft", 0);
+    assert!(keys(&mut h, "i").is_empty());
+    let draft = cursor(&h, b, w);
+    shift(&mut h, Key::Tab);
+    assert_eq!(h.state_of(b), State::Insert);
+    assert_eq!(cursor(&h, b, w), draft);
+    assert_eq!(text(&h, b), before);
+    assert!(before.ends_with("unsent\tdraft"));
+    assert_eq!(rows(&mut h), collapsed);
+
+    assert!(keys(&mut h, "<Esc>").is_empty());
+    expand(&mut h, "[user]");
+    on(&mut h, b, w, "expanded user detail", 1);
+    assert!(keys(&mut h, "v").is_empty());
+    shift(&mut h, Key::Tab);
+    assert_eq!(h.state_of(b), State::Visual);
+    assert_eq!(cursor(&h, b, w), before.find("[user]").unwrap());
+    assert_eq!(rows(&mut h), collapsed);
+    assert_eq!(text(&h, b), before);
+}
+
+#[test]
+fn shifted_message_keys_visit_only_real_user_stubs() {
+    let root = TempRoot::new("user-key-navigation");
+    let fake = FakeRunner::new();
+    let notification = format!(r#"<subagent id="{ID}" status="idle">child notice</subagent>"#);
+    let events = [
+        fixtures::message("u1", "user", "first question"),
+        fixtures::message("a", "assistant", "answer\n[user] fake message"),
+        fixtures::message("child", "user", &notification),
+        fixtures::message("u2", "user", "second question"),
+    ];
+    let (mut h, b, w) = opened(&root, &fake, &events);
+    assert!(keys(&mut h, "idraft").is_empty());
+    shift(&mut h, Key::Char('K'));
+    shift(&mut h, Key::Char('J'));
+    assert_eq!(h.state_of(b), State::Insert);
+    assert!(keys(&mut h, "<Esc>").is_empty());
+    let draft = cursor(&h, b, w);
+    let text_before = text(&h, b);
+    assert!(text_before.ends_with("draftKJ"));
+    let first = text_before.find("[user]").unwrap();
+    let second = text_before.rfind("[user]").unwrap();
+    assert!(rows(&mut h).iter().any(|r| r.starts_with("[chld]")));
+    for (key, at) in [
+        ('J', draft),
+        ('K', second),
+        ('K', first),
+        ('K', first),
+        ('J', second),
+        ('J', second),
+    ] {
+        shift(&mut h, Key::Char(key));
+        assert_eq!(cursor(&h, b, w), at, "{key}");
+    }
+    // From within a stub line, K still goes to the preceding message.
+    h.text_mut(b).unwrap().set_cursor(w, second + 1);
+    assert!(keys(&mut h, "K").is_empty());
+    assert_eq!(cursor(&h, b, w), first);
+    assert!(keys(&mut h, "<Tab>").is_empty());
+    on(&mut h, b, w, "[agnt]", 0);
+    assert!(keys(&mut h, "<Tab>").is_empty());
+    on(&mut h, b, w, "[chld]", 0);
+    assert!(keys(&mut h, "<Tab>").is_empty());
+    let shown = rows(&mut h);
+    assert!(shown.iter().any(|r| r == "[user] fake message"));
+    let second = text(&h, b).rfind("[user]").unwrap();
+    assert!(keys(&mut h, "J").is_empty());
+    assert_eq!(cursor(&h, b, w), second);
+    assert!(keys(&mut h, "K").is_empty());
+    assert_eq!(cursor(&h, b, w), first);
+    assert!(rows(&mut h).iter().any(|r| r == "first question"));
+    assert!(text(&h, b).ends_with("draftKJ"));
+
+    let (notes, _) = h.open_text("plain text", "one\ntwo\n").unwrap();
+    assert!(keys(&mut h, "J").is_empty());
+    assert_eq!(text(&h, notes), "one two\n");
+}
+
+#[test]
+fn message_keys_follow_stubs_inserted_by_live_turns() {
+    let root = TempRoot::new("live-user-navigation");
+    let fake = FakeRunner::new();
+    let events = [fixtures::message("u1", "user", "restored message")];
+    let (mut h, b, w) = opened(&root, &fake, &events);
+    assert!(keys(&mut h, "idraft<Esc>").is_empty());
+    fixtures::append(
+        root.path(),
+        ID,
+        &[fixtures::message("u2", "user", "live message")],
+    );
+    h.advance(die_orchid_client::poll::SLOW);
+    let shown = rows(&mut h);
+    assert!(
+        shown
+            .iter()
+            .any(|r| r.starts_with("[user]") && r.contains("live message"))
+    );
+    let before = text(&h, b);
+    let first = before.find("[user]").unwrap();
+    let live = before.rfind("[user]").unwrap();
+    assert_ne!(first, live);
+    for (key, at) in [("K", live), ("K", first), ("J", live), ("J", live)] {
+        assert!(keys(&mut h, key).is_empty());
+        assert_eq!(cursor(&h, b, w), at, "{key}");
+    }
+    assert_eq!(text(&h, b), before);
+    assert!(before.ends_with("draft"));
+}
+
+#[test]
 fn tab_in_insert_state_toggles_too_and_in_the_input_its_a_tab() {
     let root = TempRoot::new("tab-insert");
     let fake = FakeRunner::new();
@@ -685,7 +847,7 @@ fn the_slash_commands_do_what_emacs_did() {
 // ------------------------------------------------------------------ close and back
 
 #[test]
-fn c_c_c_q_closes_and_c_c_c_l_or_s_tab_go_to_the_browser() {
+fn c_c_c_q_closes_and_c_c_c_l_goes_to_the_browser() {
     let root = TempRoot::new("keys");
     let fake = FakeRunner::new();
     let (mut h, b, _) = opened(&root, &fake, &[]);
@@ -707,14 +869,12 @@ fn c_c_c_q_closes_and_c_c_c_l_or_s_tab_go_to_the_browser() {
     // The browser, in this window, and the chat stays.
     let w = h.focused().unwrap();
     fake.reply("list", Reply::ok(r#"{"sessions":[],"cursor":null}"#));
-    for k in ["<C-c><C-l>", "<S-Tab>"] {
-        assert!(keys(&mut h, k).is_empty(), "{k}");
-        let shown = h.window_buffer(w).and_then(|s| h.buffer_name(s));
-        assert_eq!(shown, Some(die_orchid_client::browser::BUFFER), "{k}");
-        assert_eq!(h.window_list().len(), 1, "never a split");
-        assert!(h.is_live(b));
-        h.show(b, die_core::ShowIn::Current).unwrap();
-    }
+    assert!(keys(&mut h, "<C-c><C-l>").is_empty());
+    let shown = h.window_buffer(w).and_then(|s| h.buffer_name(s));
+    assert_eq!(shown, Some(die_orchid_client::browser::BUFFER));
+    assert_eq!(h.window_list().len(), 1, "never a split");
+    assert!(h.is_live(b));
+    h.show(b, die_core::ShowIn::Current).unwrap();
     let browser = h.find_buffer(die_orchid_client::browser::BUFFER).unwrap();
     assert!(h.kill(browser));
     assert!(keys(&mut h, "<C-c><C-q>").is_empty());

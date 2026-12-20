@@ -19,7 +19,7 @@ pub(crate) use tools::ToolGroup;
 
 use crate::parse::{self, Piece, Section, Shown};
 use crate::store::Event;
-use die_core::{Deco, DecorationId, Gravity, MarkerId, Origin, Result, Reveal, TextBuf};
+use die_core::{Deco, DecorationId, Dir, Gravity, MarkerId, Origin, Result, Reveal, TextBuf};
 use jiff::tz::TimeZone;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
@@ -119,6 +119,7 @@ struct New {
     end: usize,
     lazy: Option<Lazy>,
     key: Option<Key>,
+    user_message: bool,
 }
 
 /// Text to put in a chat in one edit, with what decorates parts of it.
@@ -194,7 +195,7 @@ impl Build {
                 Piece::Section(s, inner) => {
                     let key = parent.map(|k| format!("{k}.{n}"));
                     n += 1;
-                    self.section(s, Some(inner), None, key)
+                    self.section(s, Some(inner), None, key, false)
                 }
             };
         }
@@ -209,6 +210,7 @@ impl Build {
         pieces: Option<&[Piece]>,
         lazy: Option<Lazy>,
         key: Option<Key>,
+        user_message: bool,
     ) -> &mut Build {
         let start = self.len();
         // A stub is one line, so its end is the first newline after its start.
@@ -225,13 +227,14 @@ impl Build {
             end,
             lazy,
             key,
+            user_message,
         });
         self
     }
 
     /// One collapsed section with this stub and the detail `pieces`, made now: your own message.
     pub fn eager(&mut self, s: &Section, pieces: &[Piece]) -> &mut Build {
-        self.section(s, Some(pieces), None, None)
+        self.section(s, Some(pieces), None, None, true)
     }
 
     /// An event as the chat shows it, and the newline after it, as the Emacs client's
@@ -255,6 +258,7 @@ impl Build {
                 self.push(&s);
             }
             Shown::Sections(list) => {
+                let user_message = !nested && parse::user_turn(event).is_some();
                 for (i, s) in list.iter().enumerate() {
                     if i > 0 {
                         self.push("\n");
@@ -265,10 +269,10 @@ impl Build {
                             event: event.clone(),
                             index: i,
                         };
-                        self.section(s, None, Some(lazy), key);
+                        self.section(s, None, Some(lazy), key, user_message);
                     } else {
                         let pieces = parse::detail(event, i);
-                        self.section(s, Some(&pieces), None, key);
+                        self.section(s, Some(&pieces), None, key, user_message);
                     }
                 }
             }
@@ -294,6 +298,7 @@ struct Entry {
     /// What makes the detail, until its first expand.
     lazy: Option<Lazy>,
     key: Option<Key>,
+    user_message: bool,
 }
 
 /// A chat's sections, by number.
@@ -354,6 +359,7 @@ impl Sections {
                 hide: Some(hidden),
                 lazy: s.lazy,
                 key: s.key,
+                user_message: s.user_message,
             };
             self.by_id.insert(id, entry);
         }
@@ -438,6 +444,51 @@ impl Sections {
             });
         }
         Ok(Some(Toggled::Expanded))
+    }
+
+    /// Collapse every open section, returning the outermost stub if `here` is being hidden.
+    pub(crate) fn collapse_all(
+        &mut self,
+        t: &mut TextBuf,
+        here: Option<usize>,
+    ) -> Result<Option<usize>> {
+        let mut ids = Vec::new();
+        let mut hides = Vec::new();
+        let mut stub = None;
+        for (&id, entry) in &self.by_id {
+            if entry.hide.is_some() {
+                continue;
+            }
+            let Some((start, stub_end, end)) = self.range(t, id) else {
+                continue;
+            };
+            if here.is_some_and(|p| (stub_end..end).contains(&p)) {
+                stub = Some(stub.map_or(start, |outer: usize| outer.min(start)));
+            }
+            ids.push(id);
+            hides.push((stub_end..end, hide()));
+        }
+        if !hides.is_empty() {
+            for (id, hidden) in ids.into_iter().zip(t.redecorate(&[], hides)?) {
+                self.by_id.get_mut(&id).unwrap().hide = Some(hidden);
+            }
+        }
+        self.open.borrow_mut().clear();
+        Ok(stub)
+    }
+
+    /// The nearest user stub strictly before or after the current line.
+    pub(crate) fn user_stub(&self, t: &TextBuf, here: usize, dir: Dir) -> Option<usize> {
+        let line_start = t.line_start(t.line_of(here));
+        let starts = self
+            .by_id
+            .values()
+            .filter(|entry| entry.user_message)
+            .filter_map(|entry| Some(t.decoration(entry.tag)?.range.start));
+        match dir {
+            Dir::Backward => starts.filter(|&start| start < line_start).max(),
+            Dir::Forward => starts.filter(|&start| start > line_start).min(),
+        }
     }
 
     /// The keys of the sections expanded now, which follow each toggle.
