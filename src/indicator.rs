@@ -68,7 +68,7 @@ impl Indicator {
     pub fn draw(&self, ctx: &mut Ctx, buf: BufferId, finished: bool) -> Result {
         let elapsed = ctx.now().saturating_sub(self.since);
         let frame = (elapsed.as_millis() / TICK.as_millis()) as usize;
-        let new = line_with_quota(frame, finished, self.tokens, self.remaining);
+        let mut new = line_with_quota(frame, finished, self.tokens, self.remaining);
         let windows: Vec<WindowId> = ctx
             .window_list()
             .into_iter()
@@ -81,9 +81,16 @@ impl Indicator {
         let rest = t.rope().byte_slice(start..).to_string();
         let end = start + rest.find('\n').unwrap_or(rest.len());
         let old = &rest[..end - start];
-        let ours =
-            old.starts_with(' ') && old.strip_suffix(']').is_some_and(|s| s.ends_with(FRAMES));
-        if !ours || old == new {
+        let prefix = old.trim_start_matches(['^', ':', '.', ' ']);
+        let links = old[..old.len() - prefix.len()].trim_end();
+        if !prefix
+            .strip_suffix(']')
+            .is_some_and(|s| s.ends_with(FRAMES))
+        {
+            return Ok(());
+        }
+        new = parse::right_aligned(links, new.trim_start());
+        if old == new {
             return Ok(());
         }
         let on = |p: &usize| (start..=end).contains(p);

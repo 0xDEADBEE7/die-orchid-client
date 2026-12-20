@@ -701,9 +701,9 @@ fn c_c_c_q_closes_and_c_c_c_l_or_s_tab_go_to_the_browser() {
         }
         keys(&mut h, "<Esc>");
     }
-    // RET is die-vim's in normal state, as Evil's motion map had it; the chat's in insert.
+    // Normal RET opens a relative, falling back to the usual Vim motion.
     let d = h.describe_key(&parse_keys("<CR>").unwrap()).unwrap();
-    assert!(!format!("{d:?}").contains("orchid-chat"), "{d:?}");
+    assert!(format!("{d:?}").contains("orchid-chat-open-relative"));
     // The browser, in this window, and the chat stays.
     let w = h.focused().unwrap();
     fake.reply("list", Reply::ok(r#"{"sessions":[],"cursor":null}"#));

@@ -29,7 +29,7 @@ In normal state, as Evil has its keys:
 
 | Key | State | What it does |
 |---|---|---|
-| `RET` | insert | In your input, send it, trimmed, as `orchid send --id ID -- MSG`; an empty input sends nothing. Above the input, a newline. In normal state `RET` is Evil's, as in Emacs. |
+| `RET` | normal, insert | On a relationship symbol, open that session. Elsewhere in normal state, move to the next line's first non-blank. In insert state, send trimmed input (empty sends nothing) or insert a newline above the input. |
 | `S-RET` | normal, insert | A newline. |
 | `TAB` | normal, insert | On a stub or its detail, expand or collapse it; a reply's or a tool call's detail is made the first time, and a result's files are sections of their own inside it. In your input, a tab, which in insert state is part of what `.` puts in again. Anywhere else it says what it's for. |
 | `/` | insert | Alone at the start of an input line, the slash menu (below). Anywhere else, a `/`. |

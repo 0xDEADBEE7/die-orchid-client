@@ -38,6 +38,7 @@
 //! your input rather than after it (B9). A turn started elsewhere, as from Emacs, shows its
 //! message and indicator as one of yours does.
 
+mod relations;
 use crate::cli::{Cli, Cmd, Outcome};
 use crate::indicator::{self, Indicator};
 use crate::parse::{self, Piece, Section, WIDTH};
@@ -52,6 +53,7 @@ use die_core::{
 };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use relations::{Links, Relations};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -184,6 +186,7 @@ struct Live {
     seen: HashSet<String>,
     /// The first event in the transcript is your message, which older history goes above.
     first_user: bool,
+    relations: Relations,
     indicator: Option<Indicator>,
     polling: Option<Polling>,
     /// Sends out.
@@ -212,6 +215,7 @@ impl Live {
             tail: Tail::default(),
             seen: HashSet::new(),
             first_user: false,
+            relations: Relations::default(),
             indicator: None,
             polling: None,
             sending: 0,
@@ -254,12 +258,14 @@ impl Live {
         let mut history = b.len();
         let remaining = meta.remaining_percent;
         let tokens = meta.token_usage.marginal_input;
+        let links = Links::from_meta(meta);
         let mut shown = None;
-        if !events.is_empty() || running {
+        if !events.is_empty() || running || !links.is_empty() {
             b.push("\n");
             history = b.len();
             self.tools = transcript(&mut b, &events, &zone, &self.sections);
             if !running {
+                shown = Some(b.len() + 1);
                 let line = indicator::line_with_quota(0, true, tokens, remaining) + "\n";
                 b.push("\n")
                     .read_only(&line, Some(indicator::FACE))
@@ -288,7 +294,7 @@ impl Live {
         self.history.set(t, history)?;
         self.cursor.set(t, cursor)?;
         self.input.set(t, input_at)?;
-        let line_at = Mark::default();
+        let line_at = self.relations.at.clone();
         if let Some(at) = shown {
             line_at.set(t, at)?;
         }
@@ -296,10 +302,10 @@ impl Live {
         self.meta = Some(meta.clone());
         self.tail = Tail::at(restored.end);
         self.seen = restored.seen;
-        if shown.is_some() {
+        if running {
             self.start_indicator(ctx, line_at, tokens);
         }
-        Ok(())
+        self.refresh_links(ctx, links)
     }
 
     /// A new session's chat while orchid makes it: a plain separator and the input (Emacs's
@@ -420,6 +426,7 @@ impl Live {
         time: Timestamp,
         tokens: Option<u64>,
     ) -> Result {
+        self.clear_links(ctx)?;
         self.tools = None;
         self.indicator = None;
         let stub = Section {
@@ -474,10 +481,10 @@ impl Live {
             self.sections.place(t, at..at, b)?;
         }
         let t = ctx.text_mut(self.buf)?;
-        let line = Mark::default();
+        let line = self.relations.at.clone();
         line.set(t, self.cursor.at(t) + 1)?;
         self.start_indicator(ctx, line, tokens);
-        Ok(())
+        self.sync_links(ctx)
     }
 
     fn draw_indicator(&mut self, ctx: &mut Ctx) -> Result {
@@ -505,7 +512,7 @@ impl Live {
         let t = ctx.text_mut(self.buf)?;
         let (input, end) = (self.input.at(t), t.len());
         for (w, sel) in selections(t, &wins) {
-            if sel.head < input {
+            if sel.head < input && self.relations.target(t, sel.head).is_none() {
                 let to = match visual == Some(w) {
                     true => Selection {
                         head: end,
@@ -563,6 +570,8 @@ impl Live {
             }
         };
         self.read_events(ctx)?;
+        self.sync_links(ctx)?;
+        self.hover(ctx, true)?;
         if status.is_some_and(|s| !s.is_running()) && self.indicator.is_some() {
             self.finish(ctx)?;
         }
@@ -1665,16 +1674,31 @@ pub(crate) fn register(reg: &mut Registry) {
             .bind(s, "<C-c><C-l>", "orchid-chat-show-session-browser")
             .bind(s, "<S-Tab>", "orchid-chat-show-session-browser");
     }
+    m.bind(Normal, "<CR>", "orchid-chat-open-relative");
     m.bind(Insert, "<CR>", "orchid-chat-send-input").bind(
         Insert,
         "/",
         "orchid-chat-slash-maybe-open",
     );
     reg.command(
+        "orchid-chat-open-relative",
+        "Open the parent or child under the cursor.",
+        |ctx, a| {
+            let (buf, w) = target(ctx, a)?;
+            match with_chat(ctx, buf, |c, ctx| Ok(c.relative(ctx, w)))? {
+                Some(id) => open(ctx, &id),
+                None => ctx.run("vim-next-line-first-non-blank", a),
+            }
+        },
+    );
+    reg.command(
         "orchid-chat-send-input",
         "RET in a chat's insert state: send what's after the input marker, trimmed, unless it's empty. Before the marker, a newline.",
         |ctx, a| {
             let (buf, w) = target(ctx, a)?;
+            if let Some(id) = with_chat(ctx, buf, |c, ctx| Ok(c.relative(ctx, w)))? {
+                return open(ctx, &id);
+            }
             with_chat(ctx, buf, |c, ctx| c.send_input(ctx, w, a))
         },
     );

@@ -14,7 +14,7 @@
 //! the query and stop, `C-g` clears it.
 //!
 mod index;
-mod preview;
+pub(crate) mod preview;
 use index::{Candidate, Index, refresh};
 
 use crate::cli::{Cmd, Outcome};

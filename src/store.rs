@@ -105,6 +105,13 @@ pub struct TokenUsage {
     pub method: String,
 }
 
+/// A direct child's state in Orchid's session registry, keyed by session ID.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Child {
+    /// Last status reported to the parent.
+    pub status: Status,
+}
+
 /// A session's `metadata.json`, the fields a client reads. The session's copy of its agent isn't
 /// among them: its name is `agent_name`.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -126,6 +133,9 @@ pub struct Metadata {
     /// The session that made it, if any.
     #[serde(default)]
     pub parent: Option<String>,
+    /// Direct children by session ID.
+    #[serde(default)]
+    pub children: std::collections::BTreeMap<String, Child>,
     /// The agent it was made from. Sessions from before 0.2 have none.
     #[serde(default)]
     pub agent_name: Option<String>,

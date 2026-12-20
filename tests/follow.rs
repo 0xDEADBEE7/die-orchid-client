@@ -123,6 +123,53 @@ fn message_ago(id: &str, role: &str, content: &str, ago: Duration) -> String {
 // ------------------------------------------------------------------ streaming and typing
 
 #[test]
+fn hover_follows_the_child_across_status_groups() {
+    let root = TempRoot::new("relations");
+    let mut h = harness(&root, &FakeRunner::new());
+    for id in ["parent", "alpha", "bravo", "delta"] {
+        Meta::new(id).write(root.path());
+        let message = fixtures::message("m", "assistant", &format!("preview of {id}"));
+        fixtures::append(root.path(), id, &[message]);
+    }
+    let write = |status: &str, child: &str| {
+        let mut m: serde_json::Value = serde_json::from_str(&meta(status).json()).unwrap();
+        m["parent"] = json!("parent");
+        m["children"] = json!({
+            "alpha": {"status": child},
+            "bravo": {"status": "running"},
+            "delta": {"status": "idle"},
+        });
+        std::fs::write(store::metadata_path(root.path(), ID), m.to_string()).unwrap();
+    };
+    meta("running").write(root.path());
+    fixtures::append(root.path(), ID, &[]);
+    write("running", "running");
+    chat::open(&mut h, ID).unwrap();
+    let b = h.focused_buffer().unwrap();
+    let w = h.focused().unwrap();
+    let at = text(&h, b).find("^ :: .").unwrap();
+    h.text_mut(b).unwrap().set_cursor(w, at);
+    assert!(keys(&mut h, "0").is_empty());
+    h.run_until_idle();
+    assert!(text(&h, b).contains("preview of parent"));
+    keys(&mut h, "l");
+    assert!(!text(&h, b).contains("preview of"));
+    keys(&mut h, "l");
+    h.run_until_idle();
+    assert!(text(&h, b).contains("preview of alpha"));
+    write("idle", "idle");
+    h.advance(FAST);
+    h.run_until_idle();
+    let screen = text(&h, b);
+    assert_eq!(cursor(&h, b, w), screen.find("^ : ..").unwrap() + 4);
+    assert!(screen.contains("preview of alpha"));
+    assert!(keys(&mut h, "<CR>").is_empty());
+    assert_ne!(h.focused_buffer(), Some(b));
+    assert!(text(&h, h.focused_buffer().unwrap()).contains("preview of alpha"));
+    assert!(h.take_errors().is_empty());
+}
+
+#[test]
 fn tools_update_in_place_across_polls_until_a_message() {
     let root = TempRoot::new("tools");
     let fake = FakeRunner::new();

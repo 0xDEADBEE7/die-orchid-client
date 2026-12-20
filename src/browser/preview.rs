@@ -17,16 +17,16 @@ pub(super) fn list_height((width, height): (usize, usize)) -> usize {
 }
 
 #[derive(Default)]
-pub(super) struct Preview {
-    id: String,
-    job: Option<Sub>,
+pub(crate) struct Preview {
+    pub(crate) id: String,
+    pub(crate) job: Option<Sub>,
     poll: Option<poll::Polling>,
     tail: Option<Tail>,
     frame: usize,
 }
 
 #[derive(PartialEq)]
-struct Tail {
+pub(crate) struct Tail {
     lines: Vec<Line>,
     stamp: Option<(u64, SystemTime)>,
     workspace: String,
@@ -62,10 +62,10 @@ impl Preview {
         self.load(ctx, buf)
     }
 
-    fn load(&mut self, ctx: &mut Ctx, buf: BufferId) -> Result {
-        if self.job.is_some() {
-            return Ok(());
-        }
+    pub(crate) fn work(
+        &self,
+        ctx: &mut Ctx,
+    ) -> Result<impl FnOnce() -> Option<Tail> + Send + 'static + use<>> {
         let (root, zone, bytes) = ctx.with_ext(|o: &mut Orchid, _| {
             (
                 o.root().to_owned(),
@@ -97,6 +97,23 @@ impl Preview {
                 running: meta.status.is_running(),
             })
         };
+        Ok(work)
+    }
+
+    pub(crate) fn update(&mut self, tail: Option<Tail>) -> bool {
+        if !tail.as_ref().is_some_and(|t| t.running) && self.tail == tail {
+            return false;
+        }
+        self.tail = tail;
+        self.frame = self.frame.wrapping_add(1);
+        true
+    }
+
+    fn load(&mut self, ctx: &mut Ctx, buf: BufferId) -> Result {
+        if self.job.is_some() {
+            return Ok(());
+        }
+        let work = self.work(ctx)?;
         self.job = Some(ctx.spawn(work, move |ctx, tail| {
             quiet(ctx.with_mode(buf, |b: &mut Browser, ctx| -> Result {
                 let p = &mut b.preview;
@@ -105,12 +122,9 @@ impl Preview {
                 if let Some(poll) = &p.poll {
                     poll::set_fast(ctx, poll, running)?;
                 }
-                if !running && p.tail == tail {
-                    return Ok(());
+                if p.update(tail) {
+                    b.schedule(ctx, buf);
                 }
-                p.tail = tail;
-                p.frame = p.frame.wrapping_add(1);
-                b.schedule(ctx, buf);
                 Ok(())
             }))?
             .transpose()?;
