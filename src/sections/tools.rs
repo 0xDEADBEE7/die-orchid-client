@@ -66,6 +66,7 @@ impl ToolGroup {
             end: stub_end,
             lazy: None,
             key: first.event_id.as_ref().map(|id| format!("{id}#tools")),
+            user_message: false,
         });
         for e in events {
             b.event_in(e, false, zone, true);

@@ -48,8 +48,8 @@ use crate::store::{self, Event, Metadata, Restored, Tail};
 use crate::{Kind, Options, Orchid, face, log};
 use die_core::session::{Value, json};
 use die_core::{
-    Args, BufferId, Checkout, Ctx, DecorationId, Error, Mode, Origin, PromptSpec, Registry, Result,
-    Selection, ShowIn, State, WindowId, parse_keys,
+    Args, BufferId, Checkout, Ctx, DecorationId, Dir, Error, Mode, Origin, PromptSpec, Registry,
+    Result, Selection, ShowIn, State, WindowId, parse_keys,
 };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -832,6 +832,28 @@ impl Live {
             t.set_cursor(w, start);
         }
         Ok(true)
+    }
+
+    fn collapse_all(&mut self, ctx: &mut Ctx, w: Option<WindowId>) -> Result {
+        let t = ctx.text_mut(self.buf)?;
+        let here = w.and_then(|w| t.cursor(w));
+        if let Some(stub) = self.sections.collapse_all(t, here)?
+            && let Some(w) = w
+        {
+            t.set_cursor(w, stub);
+        }
+        Ok(())
+    }
+
+    fn jump_user(&self, ctx: &mut Ctx, w: Option<WindowId>, dir: Dir) -> Result {
+        let t = ctx.text_mut(self.buf)?;
+        if let Some(w) = w
+            && let Some(here) = t.cursor(w)
+            && let Some(stub) = self.sections.user_stub(t, here, dir)
+        {
+            t.set_cursor(w, stub);
+        }
+        Ok(())
     }
 
     /// Older history, above what's shown: the events before the oldest shown, as many as a
@@ -1683,9 +1705,11 @@ pub(crate) fn register(reg: &mut Registry) {
     for s in [Normal, Insert, Visual] {
         m.bind(s, "<C-c><C-q>", "orchid-chat-close")
             .bind(s, "<C-c><C-l>", "orchid-chat-show-session-browser")
-            .bind(s, "<S-Tab>", "orchid-chat-show-session-browser");
+            .bind(s, "<S-Tab>", "orchid-chat-collapse-all");
     }
-    m.bind(Normal, "<CR>", "orchid-chat-open-relative");
+    m.bind(Normal, "<CR>", "orchid-chat-open-relative")
+        .bind(Normal, "K", "orchid-chat-previous-user-message")
+        .bind(Normal, "J", "orchid-chat-next-user-message");
     m.bind(Insert, "<CR>", "orchid-chat-send-input").bind(
         Insert,
         "/",
@@ -1731,6 +1755,31 @@ pub(crate) fn register(reg: &mut Registry) {
         },
     );
     reg.command(
+        "orchid-chat-collapse-all",
+        "S-Tab in a chat: collapse all sections, including nested sections.",
+        |ctx, a| {
+            let (buf, w) = target(ctx, a)?;
+            with_chat(ctx, buf, |c, ctx| c.collapse_all(ctx, w))
+        },
+    );
+    for (name, doc, dir) in [
+        (
+            "orchid-chat-previous-user-message",
+            "K in a chat: jump to the previous user message stub.",
+            Dir::Backward,
+        ),
+        (
+            "orchid-chat-next-user-message",
+            "J in a chat: jump to the next user message stub.",
+            Dir::Forward,
+        ),
+    ] {
+        reg.command(name, doc, move |ctx, a| {
+            let (buf, w) = target(ctx, a)?;
+            with_chat(ctx, buf, |c, ctx| c.jump_user(ctx, w, dir))
+        });
+    }
+    reg.command(
         "orchid-collapsible-toggle-at-point",
         "Expand or collapse a chat's section at the cursor, as TAB does there; nothing where there's none.",
         |ctx, a| {
@@ -1750,7 +1799,7 @@ pub(crate) fn register(reg: &mut Registry) {
     );
     reg.command(
         "orchid-chat-show-session-browser",
-        "C-c C-l or S-Tab in a chat: the session browser, in this window.",
+        "C-c C-l in a chat: the session browser, in this window.",
         |ctx, _| crate::browser::show(ctx),
     );
     reg.command(
