@@ -321,7 +321,7 @@ impl Browser {
             .collect();
         let id = self.on.as_deref().filter(|_| body < height);
         self.preview.select(ctx, buf, id)?;
-        self.preview.append(&mut lines, width, height);
+        self.preview.append(&mut lines, width);
         let (text, spans) = seek::join(&lines);
         let windows: Vec<WindowId> = ctx
             .window_list()

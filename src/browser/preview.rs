@@ -5,11 +5,12 @@ use jiff::tz::TimeZone;
 use std::path::Path;
 use std::time::SystemTime;
 
-const HEIGHT: usize = 8;
+const HEIGHT: usize = 9;
+const MAX_SESSIONS: usize = 8;
 
 pub(super) fn list_height((width, height): (usize, usize)) -> usize {
     if width >= 60 && height >= seek::chrome(0) + 4 + HEIGHT {
-        height - HEIGHT
+        (height - HEIGHT).min(seek::chrome(0) + MAX_SESSIONS)
     } else {
         height
     }
@@ -118,13 +119,14 @@ impl Preview {
         Ok(())
     }
 
-    pub fn append(&self, lines: &mut Vec<Line>, width: usize, height: usize) {
+    pub fn append(&self, lines: &mut Vec<Line>, width: usize) {
         let Some(t) = &self.tail else { return };
-        lines.resize(height - HEIGHT, Line::default());
+        let end = lines.len() + HEIGHT;
+        lines.push(Line::default());
         lines.push(Line::new(&"─".repeat(width), Some(seek::face::SEPARATOR)));
         lines.push(Line::default());
         lines.extend(t.lines.iter().cloned().map(|l| l.truncated(width)));
-        lines.resize(height - 2, Line::default());
+        lines.resize(end - 2, Line::default());
         let status = indicator::line(self.frame, !t.running, t.tokens);
         lines.push(Line::new(
             &status[parse::WIDTH - width..],

@@ -133,11 +133,10 @@ fn the_browser_draws_seeks_layout_at_80_columns_in_this_window() {
     ];
     let screen = lines(&mut h);
     assert_eq!(screen[..expected.len()], expected, "{}", screen.join("\n"));
-    assert!(screen[expected.len()..16].iter().all(String::is_empty));
-    assert_eq!(screen[16], rule(80));
-    assert!(screen[18].starts_with("[user]    [hello"));
-    assert!(screen[22].contains("[~63k]"));
-    assert!(screen[23].contains("  die  "));
+    assert_eq!(screen[11], rule(80));
+    assert!(screen[13].starts_with("[user]    [hello"));
+    assert!(screen[17].contains("[~63k]"));
+    assert!(screen[18].contains("  die  "));
     let faces = browser::faces(&mut h, buf).unwrap();
     let faces: Vec<(&str, &str)> = faces.iter().map(|(t, f)| (t.trim_end(), *f)).collect();
     assert_eq!(
@@ -273,18 +272,19 @@ fn j_k_p_and_the_pages_move_the_selection_and_scroll() {
     assert_eq!(at(&mut h), "session-00");
     keys(&mut h, "k");
     assert_eq!(at(&mut h), "session-00", "no further than the first");
-    // A page leaves room for the preview.
+    h.set_window_size(80, 50);
     keys(&mut h, "jJ");
-    assert_eq!(at(&mut h), "session-11");
+    assert_eq!(at(&mut h), "session-09");
     let screen = lines(&mut h);
     assert!(screen[6].starts_with("session-02"), "{}", screen.join("\n"));
-    assert!(screen[15].starts_with("session-11"));
+    assert!(screen[13].starts_with("session-09"));
+    assert_eq!(screen[15], rule(80));
     keys(&mut h, "JJ");
     assert_eq!(at(&mut h), "session-24", "no further than the last");
     keys(&mut h, "K");
-    assert_eq!(at(&mut h), "session-14");
+    assert_eq!(at(&mut h), "session-16");
     assert!(
-        lines(&mut h)[6].starts_with("session-14"),
+        lines(&mut h)[6].starts_with("session-16"),
         "scrolled up to it"
     );
     keys(&mut h, "KK");
@@ -508,7 +508,7 @@ fn preview_follows_the_selected_session_without_opening_a_chat() {
     let buf = orchid(&mut h);
     keys(&mut h, "j");
     h.run_until_idle();
-    assert!(lines(&mut h)[19].starts_with("[tool]"));
+    assert!(lines(&mut h)[12].starts_with("[tool]"));
     append(
         root.path(),
         "b",
@@ -517,15 +517,15 @@ fn preview_follows_the_selected_session_without_opening_a_chat() {
     h.advance(FAST);
     h.run_until_idle();
     let screen = lines(&mut h);
-    assert!(screen[18].contains("hello"));
-    assert!(screen[19].contains("[1]"));
-    assert!(screen[20].contains("live answer"));
-    assert!(!screen[22].ends_with("[⣿]"));
+    assert!(screen[11].contains("hello"));
+    assert!(screen[12].contains("[1]"));
+    assert!(screen[13].contains("live answer"));
+    assert!(!screen[15].ends_with("[⣿]"));
     b.status = "idle".into();
     b.write(root.path());
     h.advance(FAST);
     h.run_until_idle();
-    assert!(lines(&mut h)[22].ends_with("[⣿]"));
+    assert!(lines(&mut h)[15].ends_with("[⣿]"));
     keys(&mut h, "k");
     h.run_until_idle();
     assert!(!h.screen().contains("live answer"));
