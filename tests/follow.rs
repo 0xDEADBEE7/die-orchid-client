@@ -307,6 +307,7 @@ fn linked_external_turn_restarts_when_running_metadata_arrives_late() {
 fn hovered(root: &TempRoot, entries: &[&str]) -> (Harness, BufferId, WindowId) {
     let mut h = harness(root, &FakeRunner::new());
     let mut child = Meta::new("alpha");
+    child.label = None;
     child.working_dir = Some("/tmp/orchids".into());
     child.status = "running".into();
     child.marginal_input = 42000;
@@ -327,22 +328,19 @@ fn hovered(root: &TempRoot, entries: &[&str]) -> (Harness, BufferId, WindowId) {
 }
 
 #[test]
-fn hover_shows_three_recent_entries_and_live_child_status() {
+fn hover_shows_only_latest_stub_and_live_child_status() {
     let root = TempRoot::new("recent-links");
     let (mut h, b, _) = hovered(
         &root,
         &["stale", "first update", "second update", "third update"],
     );
     let screen = h.screen();
-    for part in [
-        "first update",
-        "second update",
-        "third update",
-        "orchids",
-        "[~42k][",
-    ] {
-        assert!(screen.contains(part), "{screen}");
-    }
+    let row = screen.lines().find(|s| s.contains("third update")).unwrap();
+    assert!(row.starts_with("[orchids]    [agnt][third update"), "{row}");
+    assert!(row.contains("]    [~42k]["), "{row}");
+    assert_eq!(parse::width(row), 80);
+    assert!(!screen.contains("first update") && !screen.contains("second update"));
+    assert!(!screen.contains("11:16:46"));
     assert!(!screen.contains("stale"));
     assert!(!screen.contains("[~42k][⣿]"));
     h.advance(SLOW);
@@ -351,6 +349,48 @@ fn hover_shows_three_recent_entries_and_live_child_status() {
     keys(&mut h, "l");
     assert!(!h.screen().contains("orchids"));
     assert_eq!(input(&h, b), "draft");
+}
+
+#[test]
+fn hover_uses_session_label_and_latest_tool_or_child() {
+    let root = TempRoot::new("hover-tool");
+    let (mut h, b, _) = hovered(&root, &["old"]);
+    let original = text(&h, b);
+    let mut child = Meta::new("alpha");
+    child.label = Some("session label excess".into());
+    child.status = "idle".into();
+    child.marginal_input = 4000;
+    child.write(root.path());
+    let cmd = "remainder of the latest stub line up until the available width";
+    fixtures::append(
+        root.path(),
+        "alpha",
+        &[
+            fixtures::tool_call("t", "c", "bash", json!({"cmd": cmd})),
+            fixtures::tool_result("r", "c", json!("ok")),
+        ],
+    );
+    h.advance(SLOW);
+    h.run_until_idle();
+    let screen = h.screen();
+    let row = screen.lines().find(|l| l.contains("[bash]")).unwrap();
+    assert_eq!(parse::width(row), 80, "{row}");
+    assert_eq!(
+        row,
+        format!("[session label]    [bash][{}]    [~4k][⣿]", &cmd[..41])
+    );
+    child.label = Some("界界界界界界界".into());
+    child.write(root.path());
+    fixtures::append(root.path(), "alpha", &[child_notice("n", "child update")]);
+    h.advance(SLOW);
+    h.run_until_idle();
+    let screen = h.screen();
+    assert!(
+        screen.contains("[界界界界界界]    [chld][child update"),
+        "{screen}"
+    );
+    assert!(!screen.contains("subagent"));
+    assert_eq!(text(&h, b), original);
 }
 
 #[test]
@@ -365,7 +405,9 @@ fn resizing_cached_hover_does_not_move_parent_rows() {
     assert!(h.screen().contains("long entry"));
     h.set_window_size(34, 40);
     let small = h.screen();
-    assert!(small.contains("long"), "{small}");
+    let hint = small.lines().find(|s| s.contains("long")).unwrap();
+    assert_eq!(parse::width(hint), 34, "{small}");
+    assert!(hint.contains("    [agnt][long]    [~42k]["), "{small}");
     assert_eq!(cursor(&h, b, w), at);
     assert_eq!(text(&h, b), original);
     keys(&mut h, "l");

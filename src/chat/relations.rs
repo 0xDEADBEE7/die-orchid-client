@@ -200,7 +200,7 @@ impl Live {
         if let Some(start) = r.at.pos(t)
             && let Some(at) = start.checked_sub(1)
             && t.line_start(t.line_of(at)) == at
-            && let Some(hint) = r.preview.hint(width.saturating_sub(1))
+            && let Some(hint) = r.preview.hint(width)
         {
             r.hint = Some(t.decorate(at..start, Deco::Virtual(hint.into()))?);
         }

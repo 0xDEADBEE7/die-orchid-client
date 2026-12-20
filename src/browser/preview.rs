@@ -30,6 +30,7 @@ pub(crate) struct Tail {
     lines: Vec<Entry>,
     stamp: Option<(u64, SystemTime)>,
     workspace: String,
+    label: Option<String>,
     tokens: u64,
     running: bool,
 }
@@ -37,7 +38,8 @@ pub(crate) struct Tail {
 #[derive(Clone, PartialEq)]
 struct Entry {
     line: Line,
-    compact: String,
+    kind: String,
+    excerpt: String,
 }
 
 impl Preview {
@@ -98,6 +100,7 @@ impl Preview {
             Some(Tail {
                 lines,
                 stamp,
+                label: meta.label,
                 workspace: parse::workspace_name(meta.working_dir.as_deref()),
                 tokens: meta.token_usage.marginal_input,
                 running: meta.status.is_running(),
@@ -143,21 +146,30 @@ impl Preview {
         let tail = self.tail.as_ref()?;
         let status = indicator::line(self.frame, !tail.running, tail.tokens);
         let status = status.trim_start();
-        let room = width.checked_sub(parse::width(status) + 1)?;
-        let name = parse::truncate_width(&tail.workspace, room / 3, "");
-        let mut hint = format!("{name} {status}");
-        let mut left = room - parse::width(&name);
-        for (i, entry) in tail.lines.iter().enumerate() {
-            let share = left / (tail.lines.len() - i);
-            let sep = if share >= 7 { " | " } else { " " };
-            let cols = share.checked_sub(sep.len())?;
-            let text =
-                parse::truncate_width(&entry.compact, cols, if cols > 3 { ".." } else { "" });
-            hint.push_str(sep);
-            hint.push_str(&text);
-            left -= sep.len() + parse::width(&text);
-        }
-        Some(hint)
+        let label = tail
+            .label
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let label = label.unwrap_or(&tail.workspace).replace(['\n', '\t'], " ");
+        let room = width.checked_sub(parse::width(status) + 6)?;
+        let Some(entry) = tail.lines.last() else {
+            let name = parse::truncate_width(&label, room.min(13), "");
+            let gap = width - parse::width(status) - parse::width(&name) - 2;
+            return Some(format!("[{name}]{:gap$}{status}", ""));
+        };
+        // Two bracket pairs and the second four-space gap.
+        let fields = room.checked_sub(8)?;
+        let kind = parse::truncate_width(&entry.kind, fields.checked_sub(2)?, "");
+        let left = fields - parse::width(&kind);
+        let name = parse::truncate_width(&label, left.saturating_sub(4).clamp(1, 13), "");
+        let cols = left - parse::width(&name);
+        let text = parse::truncate_width(&entry.excerpt, cols, "");
+        let pad = cols - parse::width(&text);
+        Some(format!(
+            "[{name}]    [{kind}][{text}{:pad$}]    {status}",
+            ""
+        ))
     }
 
     pub fn append(&self, lines: &mut Vec<Line>, width: usize) {
@@ -184,6 +196,28 @@ impl Preview {
     }
 }
 
+fn latest_tool(run: &[store::Event]) -> (String, String) {
+    let call = run.iter().rev().find_map(|event| match &event.kind {
+        store::EventKind::ToolCall { calls } => calls.last(),
+        _ => None,
+    });
+    let Some(call) = call else {
+        return ("rslt".into(), String::new());
+    };
+    let text = match call.tool() {
+        store::Tool::Bash { cmd } => cmd.unwrap_or_default(),
+        store::Tool::Read { paths } if paths.len() == 1 => paths[0].clone(),
+        store::Tool::Read { paths } => format!("{} files", paths.len()),
+        store::Tool::Edit { path, .. } => path.unwrap_or_default(),
+        store::Tool::Other => String::new(),
+    };
+    (call.name.clone(), excerpt(&text))
+}
+
+fn excerpt(text: &str) -> String {
+    parse::truncate_width(&text.replace(['\n', '\t'], " "), parse::WIDTH, "")
+}
+
 fn recent(path: &Path, bytes: u64, zone: &TimeZone) -> Vec<Entry> {
     let Ok(history) = store::restore(path, bytes, 128, |e| parse::shows(e, true)) else {
         return vec![];
@@ -196,16 +230,11 @@ fn recent(path: &Path, bytes: u64, zone: &TimeZone) -> Vec<Entry> {
         .map(|run| {
             if ToolGroup::includes(&run[0]) {
                 let stub = ToolGroup::summary(run).stub(zone);
-                let calls: usize = run
-                    .iter()
-                    .map(|event| match &event.kind {
-                        store::EventKind::ToolCall { calls } => calls.len(),
-                        _ => 0,
-                    })
-                    .sum();
+                let (kind, excerpt) = latest_tool(run);
                 return Entry {
                     line: Line::new(&stub, Some(parse::face::STUB)),
-                    compact: format!("tools: {calls}"),
+                    kind,
+                    excerpt,
                 };
             }
             let line = match parse::shown(&run[0], true, zone) {
@@ -213,11 +242,24 @@ fn recent(path: &Path, bytes: u64, zone: &TimeZone) -> Vec<Entry> {
                 parse::Shown::Raw(s) => Line::new(&parse::preview(&s), None),
                 parse::Shown::Nothing => Line::default(),
             };
-            let compact = match &run[0].kind {
-                store::EventKind::Message { content, .. } => parse::preview(content),
-                _ => line.text.split_whitespace().collect::<Vec<_>>().join(" "),
+            let (kind, text) = match &run[0].kind {
+                store::EventKind::Message { role, content } if role == "user" => {
+                    match parse::child_body(content) {
+                        Some(body) => ("chld", body.trim()),
+                        None => ("user", content.as_str()),
+                    }
+                }
+                store::EventKind::Message { content, .. } => ("agnt", content.as_str()),
+                store::EventKind::Termination { reason } => ("term", reason.as_str()),
+                store::EventKind::Failure { message } => ("fail", message.as_str()),
+                _ => ("event", line.text.as_str()),
             };
-            Entry { line, compact }
+            let excerpt = excerpt(text);
+            Entry {
+                line,
+                kind: kind.into(),
+                excerpt,
+            }
         })
         .collect();
     lines.reverse();

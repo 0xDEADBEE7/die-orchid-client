@@ -319,7 +319,7 @@ pub enum Piece {
 }
 
 /// Only Orchid's complete notification envelope, never a tag quoted in a message.
-fn child_body(content: &str) -> Option<&str> {
+pub(crate) fn child_body(content: &str) -> Option<&str> {
     let envelope = content
         .strip_prefix("<subagent id=\"")?
         .strip_suffix("</subagent>")?;
