@@ -357,6 +357,92 @@ fn unlinked_external_turn_gets_a_status_when_running_metadata_arrives_late() {
 }
 
 #[test]
+fn metadata_first_preserves_completed_status_with_and_without_links() {
+    for linked in [false, true] {
+        let root = TempRoot::new("metadata-first");
+        let mut h = harness(&root, &FakeRunner::new());
+        let write_status = |status, tokens, quota| {
+            let mut m = meta(status);
+            m.marginal_input = tokens;
+            let mut m: serde_json::Value = serde_json::from_str(&m.json()).unwrap();
+            m["subscription"] = json!({"windows": [{"remaining_percent": quota}]});
+            if linked {
+                m["children"] = json!({"alpha": {"status": "idle"}});
+            }
+            std::fs::write(store::metadata_path(root.path(), ID), m.to_string()).unwrap();
+        };
+        meta("idle").write(root.path());
+        write_status("idle", 31_000, 62);
+        fixtures::append(
+            root.path(),
+            ID,
+            &[fixtures::message("old", "assistant", "earlier answer")],
+        );
+        chat::open(&mut h, ID).unwrap();
+        h.run_until_idle();
+        let b = h.focused_buffer().unwrap();
+        let w = h.focused().unwrap();
+        keys(&mut h, "idraft");
+        let historical = "[~31k][62%][⣿]";
+        assert_status_colors(&mut h, historical, false);
+
+        write_status("running", 39_000, 55);
+        h.advance(SLOW);
+        h.advance(indicator::TICK);
+        assert_status_colors(&mut h, historical, false);
+        assert!(!text(&h, b).contains("[~39k][55%]"));
+        assert_eq!(input(&h, b), "draft");
+        fixtures::append(
+            root.path(),
+            ID,
+            &[
+                fixtures::message("u", "user", "next question"),
+                fixtures::message("a", "assistant", "next answer"),
+            ],
+        );
+        h.advance(FAST);
+
+        let check = |h: &mut Harness, running: bool| {
+            let transcript = text(h, b);
+            assert_eq!(transcript.matches(historical).count(), 1, "{transcript}");
+            assert_eq!(transcript.matches("[~39k][55%]").count(), 1, "{transcript}");
+            let row = transcript
+                .lines()
+                .find(|r| r.contains("[~39k][55%]"))
+                .unwrap();
+            assert_eq!(row.starts_with('.'), linked);
+            assert_eq!(row.ends_with("[⣿]"), !running);
+            let order = [
+                "earlier answer",
+                historical,
+                "next question",
+                "next answer",
+                row,
+            ]
+            .map(|s| transcript.find(s).unwrap());
+            assert!(
+                order.windows(2).all(|pair| pair[0] < pair[1]),
+                "{transcript}"
+            );
+            let rule = chat::separator(Some("die"));
+            assert!(transcript.ends_with(&format!("{row}\n{rule}\n\ndraft")));
+            assert_eq!(cursor(h, b, w), transcript.len());
+            assert_status_colors(h, historical, false);
+            assert_status_colors(h, row, running);
+            row.to_owned()
+        };
+        let first = check(&mut h, true);
+        h.advance(indicator::TICK);
+        assert_ne!(first, check(&mut h, true));
+        write_status("idle", 39_000, 55);
+        h.advance(FAST);
+        let finished = check(&mut h, false);
+        h.advance(SLOW);
+        assert_eq!(finished, check(&mut h, false));
+    }
+}
+
+#[test]
 fn linked_external_turn_restarts_when_running_metadata_arrives_late() {
     let root = TempRoot::new("late-running");
     let mut h = harness(&root, &FakeRunner::new());

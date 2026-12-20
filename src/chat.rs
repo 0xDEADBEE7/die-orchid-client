@@ -196,6 +196,8 @@ struct Live {
     first_user: bool,
     relations: Relations,
     indicator: Option<Indicator>,
+    /// A new user stub is in place, but its running indicator has not started.
+    awaiting_indicator: bool,
     polling: Option<Polling>,
     /// Sends out.
     sending: usize,
@@ -225,6 +227,7 @@ impl Live {
             first_user: false,
             relations: Relations::default(),
             indicator: None,
+            awaiting_indicator: false,
             polling: None,
             sending: 0,
             sent: VecDeque::new(),
@@ -442,7 +445,9 @@ impl Live {
         let under = b.len();
         b.styled(&separator(self.label().as_deref()), face::SEPARATOR)
             .push("\n");
-        self.above_input(ctx, b, Some(under))
+        self.above_input(ctx, b, Some(under))?;
+        self.awaiting_indicator = true;
+        Ok(())
     }
 
     // -------------------------------------------------------------- the indicator
@@ -454,6 +459,7 @@ impl Live {
         let tick = move |ctx: &mut Ctx| on_chat(ctx, buf, |c, ctx| c.draw_indicator(ctx));
         ind.timer = Some(ctx.every(indicator::TICK, tick));
         self.indicator = Some(ind);
+        self.awaiting_indicator = false;
     }
 
     fn sync_status(&mut self, ctx: &mut Ctx) -> Result {
@@ -461,9 +467,11 @@ impl Live {
             return Ok(());
         };
         let links = Links::from_meta(meta);
-        let running = meta.status.is_running();
-        if running || !links.is_empty() {
-            self.show_indicator(ctx, !running && self.sending == 0)?;
+        // Running metadata alone does not make a completed row belong to the next turn.
+        let start = self.awaiting_indicator
+            && (meta.status.is_running() || (self.sending > 0 && !links.is_empty()));
+        if start || !links.is_empty() {
+            self.show_indicator(ctx, !start)?;
         }
         self.refresh_links(ctx, links)
     }
@@ -474,7 +482,7 @@ impl Live {
             .meta
             .as_ref()
             .map_or(0, |m| m.token_usage.marginal_input);
-        // Metadata may first report running after the turn already has a completed row.
+        // A linked turn can have a placeholder row before its running metadata arrives.
         if self.relations.at.pos(ctx.text(self.buf)?).is_some() {
             if !finished && self.indicator.is_none() {
                 self.start_indicator(ctx, self.relations.at.clone(), tokens);
