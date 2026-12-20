@@ -159,13 +159,12 @@ fn tools_update_in_place_across_polls_until_a_message() {
     h.advance(FAST);
     let screen = rows(&mut h).join("\n");
     assert_eq!(screen.matches("[tool]").count(), 2, "{screen}");
-    for s in [
-        " [3] ",
-        "[ 63k] [11:16:55]",
-        "Tool: bash",
-        "  [bash]  [date",
-        " [1] ",
-    ] {
+    let stub = screen.lines().find(|line| line.contains("[tool]")).unwrap();
+    assert!(
+        stub.contains(" [3] ") && stub.contains("[ 90k] [11:16:55]"),
+        "{stub}"
+    );
+    for s in ["Tool: bash", "  [bash]  [date", " [1] "] {
         assert!(screen.contains(s), "{screen}");
     }
     assert!(screen.find("[agnt]").unwrap() > screen.find("[date").unwrap());

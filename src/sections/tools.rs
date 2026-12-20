@@ -25,6 +25,7 @@ impl ToolGroup {
         if let EventKind::ToolCall { calls } = &event.kind {
             self.calls += calls.len();
         }
+        self.tokens = event.marginal_input().or(self.tokens);
         self.time = event.timestamp.or(self.time);
     }
 
@@ -36,7 +37,7 @@ impl ToolGroup {
         let mut group = Self {
             id: 0,
             calls: 0,
-            tokens: events[0].borrow().marginal_input(),
+            tokens: None,
             time: None,
         };
         for event in events {
