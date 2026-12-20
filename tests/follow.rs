@@ -123,6 +123,55 @@ fn message_ago(id: &str, role: &str, content: &str, ago: Duration) -> String {
 // ------------------------------------------------------------------ streaming and typing
 
 #[test]
+fn tools_update_in_place_across_polls_until_a_message() {
+    let root = TempRoot::new("tools");
+    let fake = FakeRunner::new();
+    let mut h = harness(&root, &fake);
+    let call = fixtures::tool_call("e1", "c1", "bash", json!({"cmd": "ls"}));
+    let (b, w) = opened(&mut h, &root, meta("running"), &[call]);
+    let result = fixtures::tool_result("e2", "c1", json!("ok")).replace("01:16:46", "01:16:50");
+    fixtures::append(root.path(), ID, &[result]);
+    h.advance(FAST);
+    let screen = rows(&mut h).join("\n");
+    assert!(
+        screen.contains(" [1] ") && screen.contains("11:16:50"),
+        "{screen}"
+    );
+    assert!(!screen.contains("[rslt]"));
+    for label in ["[tool]", "[bash]"] {
+        let at = text(&h, b).find(label).unwrap();
+        h.text_mut(b).unwrap().set_cursor(w, at);
+        keys(&mut h, "<Tab>");
+    }
+    let calls = json!({"type":"tool_call", "calls": [
+        {"call_id":"c2", "name":"bash", "input":{"cmd":"pwd"}},
+        {"call_id":"c3", "name":"bash", "input":{"cmd":"date"}}
+    ]});
+    fixtures::append(
+        root.path(),
+        ID,
+        &[
+            fixtures::line("e3", "2026-07-22T01:16:55Z", 90000, calls),
+            fixtures::message("e4", "assistant", "done"),
+            fixtures::tool_call("e5", "c4", "bash", json!({"cmd":"ls"})),
+        ],
+    );
+    h.advance(FAST);
+    let screen = rows(&mut h).join("\n");
+    assert_eq!(screen.matches("[tool]").count(), 2, "{screen}");
+    for s in [
+        " [3] ",
+        "[ 63k] [11:16:55]",
+        "Tool: bash",
+        "  [bash]  [date",
+        " [1] ",
+    ] {
+        assert!(screen.contains(s), "{screen}");
+    }
+    assert!(screen.find("[agnt]").unwrap() > screen.find("[date").unwrap());
+}
+
+#[test]
 fn what_you_type_stays_put_while_a_turns_events_stream_in() {
     let root = TempRoot::new("typing");
     let fake = FakeRunner::new();

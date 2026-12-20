@@ -187,7 +187,9 @@ fn a_chat_comes_back_twice_where_it_was_with_its_sections_input_and_turn() {
     keys(&mut h, "unsent words<Esc>");
     // Above, the first answer and the second file read, expanded, the cursor on the answer.
     h.focus(top);
-    on(&mut h, top, "[rslt]", 1);
+    on(&mut h, top, "[tool]", 0);
+    keys(&mut h, "<Tab>");
+    on(&mut h, top, "  [rslt]", 1);
     keys(&mut h, "<Tab>");
     on(&mut h, top, "[src/b.rs]", 0);
     keys(&mut h, "<Tab>");
@@ -242,7 +244,7 @@ fn a_chat_comes_back_twice_where_it_was_with_its_sections_input_and_turn() {
         let line = indicator(h, b).expect("the indicator");
         assert!(line.ends_with("[⢹]"), "{round}");
         assert!(
-            t.contains("[bash]    [ls -la "),
+            t.contains("  [bash]  [ls -la "),
             "{round}: what came while DIE was down: {t}"
         );
         assert_eq!(period(h), Some(FAST), "{round}");

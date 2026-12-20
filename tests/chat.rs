@@ -148,6 +148,7 @@ fn a_restore_lays_the_chat_out_as_emacs_did() {
         restored,
         format!("[session restored]{}[ 4200k]\n", " ".repeat(54))
     );
+    let tools = stub("[tool]", &format!("{0} [1] {0}", "─".repeat(21)));
     let want = [
         "Workspace: /tmp/die\nAgent: default\n".to_string(),
         sep.clone(),
@@ -156,9 +157,11 @@ fn a_restore_lays_the_chat_out_as_emacs_did() {
         "\nhello there\n".into(),
         stub("[agnt]", "Hi! How can I help?"),
         "\n\n".into(),
-        stub("[bash]", "ls -la"),
-        "\n\n".into(),
-        stub("[rslt]", &"─".repeat(47)),
+        tools.clone(),
+        "\n  ".into(),
+        stub("[bash]", "ls -la").replacen("]    [", "]  [", 1),
+        "\n\n  ".into(),
+        stub("[rslt]", &"─".repeat(47)).replacen("]    [", "]  [", 1),
         "\n  Call ID: c1\n  Result:\n  a\n  b\n".into(),
         // Before each of your messages that follows another event: Emacs's separator event and
         // the newline after every event.
@@ -183,8 +186,7 @@ fn a_restore_lays_the_chat_out_as_emacs_did() {
         "",
         &stub("[user]", "hello there"),
         &stub("[agnt]", "Hi! How can I help?"),
-        &stub("[bash]", "ls -la"),
-        &stub("[rslt]", &"─".repeat(47)),
+        &tools,
         "",
         &rule,
         "",
@@ -196,7 +198,7 @@ fn a_restore_lays_the_chat_out_as_emacs_did() {
         &sep,
     ];
     assert_eq!(shown, want_rows);
-    for r in &shown[4..8] {
+    for r in &shown[4..7] {
         assert_eq!(parse::width(r), 80, "{r}");
     }
     // Faces: the header's values, the separators, each kind of stub, the restored line.
@@ -378,11 +380,13 @@ fn a_stub_with_tabs_control_characters_or_emoji_takes_one_row() {
         fixtures::message("e3", "assistant", "crlf reply\r\nsecond line"),
         fixtures::tool_call("e4", "c1", "bash", json!({"cmd": "printf 'a\tb'"})),
     ];
-    let (mut h, _, _) = opened(&root, &fake, &events);
+    let (mut h, b, w) = opened(&root, &fake, &events);
+    on(&mut h, b, w, "[tool]", 0);
+    keys(&mut h, "<Tab>");
     let shown = rows(&mut h);
     let stubs: Vec<&String> = shown
         .iter()
-        .filter(|r| r.starts_with("[agnt]") || r.starts_with("[bash]"))
+        .filter(|r| r.starts_with("[agnt]") || r.starts_with("  [bash]"))
         .collect();
     assert_eq!(stubs.len(), 4, "{shown:#?}");
     for r in stubs {
@@ -455,10 +459,15 @@ fn a_results_files_are_sections_inside_it() {
     let content = json!({"./a.rs": "fn a() {}", "./b.rs": {"error": "Is a directory"}});
     let events = [fixtures::tool_result("e1", "c9", content)];
     let (mut h, b, w) = opened(&root, &fake, &events);
+    on(&mut h, b, w, "[tool]", 0);
+    keys(&mut h, "<Tab>");
     on(&mut h, b, w, "[rslt]", 0);
     keys(&mut h, "<Tab>");
     let shown = rows(&mut h);
-    let at = shown.iter().position(|r| r.starts_with("[rslt]")).unwrap();
+    let at = shown
+        .iter()
+        .position(|r| r.starts_with("  [rslt]"))
+        .unwrap();
     assert_eq!(
         shown[at + 1..at + 5],
         ["  Call ID: c9", "  Results:", "[./a.rs]", "[./b.rs]"]

@@ -14,6 +14,9 @@
 //! expanded are expanded again ([`Sections::expanded`], [`Sections::expand`]), and a window's
 //! place goes back to the same text ([`Sections::anchor`], [`Sections::resolve`]).
 
+mod tools;
+pub(crate) use tools::ToolGroup;
+
 use crate::parse::{self, Piece, Section, Shown};
 use crate::store::Event;
 use die_core::{Deco, DecorationId, Gravity, MarkerId, Origin, Result, Reveal, TextBuf};
@@ -236,7 +239,17 @@ impl Build {
     /// detail eager or lazy as [`parse::shown`] says. `restoring` shows your own messages. False,
     /// and nothing added, for an event that shows nothing.
     pub fn event(&mut self, event: &Rc<Event>, restoring: bool, zone: &TimeZone) -> bool {
-        match parse::shown(event, restoring, zone) {
+        self.event_in(event, restoring, zone, false)
+    }
+
+    fn event_in(
+        &mut self,
+        event: &Rc<Event>,
+        restoring: bool,
+        zone: &TimeZone,
+        nested: bool,
+    ) -> bool {
+        match parse::shown_at(event, restoring, zone, if nested { 2 } else { 0 }) {
             Shown::Nothing => return false,
             Shown::Raw(s) => {
                 self.push(&s);

@@ -42,7 +42,7 @@ use crate::cli::{Cli, Cmd, Outcome};
 use crate::indicator::{self, Indicator};
 use crate::parse::{self, Piece, Section, WIDTH};
 use crate::poll::{self, Polling};
-use crate::sections::{self, Anchor, Build, Key, Mark, Sections, Toggled};
+use crate::sections::{self, Anchor, Build, Key, Mark, Sections, Toggled, ToolGroup};
 use crate::store::{self, Event, EventKind, Metadata, Restored, Tail};
 use crate::{Kind, Options, Orchid, face, log};
 use die_core::session::{Value, json};
@@ -178,6 +178,7 @@ struct Live {
     /// Where older history goes.
     history: Mark,
     sections: Sections,
+    tools: Option<ToolGroup>,
     tail: Tail,
     /// The ids of the events shown.
     seen: HashSet<String>,
@@ -207,6 +208,7 @@ impl Live {
             cursor: Mark::default(),
             history: Mark::default(),
             sections: Sections::default(),
+            tools: None,
             tail: Tail::default(),
             seen: HashSet::new(),
             first_user: false,
@@ -254,7 +256,7 @@ impl Live {
         if !events.is_empty() || running {
             b.push("\n");
             history = b.len();
-            transcript(&mut b, &events, &zone);
+            self.tools = transcript(&mut b, &events, &zone, &self.sections);
             if !events.is_empty() {
                 let line = restored_line(meta.token_usage.cumulative_input);
                 b.push("\n").read_only(&line, Some(indicator::FACE));
@@ -415,6 +417,7 @@ impl Live {
         time: Timestamp,
         tokens: Option<u64>,
     ) -> Result {
+        self.tools = None;
         self.indicator = None;
         let stub = Section {
             stub: parse::user_stub(content, time, tokens, &self.env.zone),
@@ -636,12 +639,23 @@ impl Live {
             }
             return Ok(());
         }
-        let event = Rc::new(event);
-        let mut b = Build::new();
-        if !b.event(&event, false, &self.env.zone) {
+        if !parse::shows(&event, false) {
             return Ok(());
         }
         self.seen.extend(event.event_id.clone());
+        let event = Rc::new(event);
+        if ToolGroup::includes(&event)
+            && let Some(group) = &mut self.tools
+        {
+            return group.append(
+                &mut self.sections,
+                ctx.text_mut(self.buf)?,
+                &event,
+                &self.env.zone,
+            );
+        }
+        let mut b = Build::new();
+        self.tools = transcript(&mut b, &[event], &self.env.zone, &self.sections);
         self.at_cursor(ctx, b)
     }
 
@@ -815,7 +829,7 @@ impl Live {
         }
         let events: Vec<Rc<Event>> = batch.events.into_iter().map(Rc::new).collect();
         let mut b = Build::new();
-        transcript(&mut b, &events, &self.env.zone);
+        transcript(&mut b, &events, &self.env.zone, &self.sections);
         if self.first_user {
             between_turns(&mut b);
         }
@@ -912,16 +926,30 @@ fn is_user(e: &Event) -> bool {
     matches!(&e.kind, EventKind::Message { role, .. } if role == "user")
 }
 
-/// Restored events as the Emacs client laid them out: each, and a separator before each of your
-/// messages that follows another event.
-fn transcript(b: &mut Build, events: &[Rc<Event>], zone: &TimeZone) {
-    let mut any = false;
-    for e in events {
-        if any && is_user(e) {
-            between_turns(b);
+/// Render visible events and return the tool run still open at the tail.
+fn transcript(
+    b: &mut Build,
+    events: &[Rc<Event>],
+    zone: &TimeZone,
+    sections: &Sections,
+) -> Option<ToolGroup> {
+    let mut tools = None;
+    for (i, run) in events
+        .chunk_by(|a, b| ToolGroup::includes(a) && ToolGroup::includes(b))
+        .enumerate()
+    {
+        let e = &run[0];
+        if ToolGroup::includes(e) {
+            tools = Some(ToolGroup::build(b, run, zone, sections));
+        } else {
+            tools = None;
+            if i > 0 && is_user(e) {
+                between_turns(b);
+            }
+            b.event(e, true, zone);
         }
-        any |= b.event(e, true, zone);
     }
+    tools
 }
 
 /// The rule before a restored turn: the Emacs client's separator event, `\n` and the rule and

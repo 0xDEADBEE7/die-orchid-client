@@ -25,8 +25,6 @@ pub const WIDTH: usize = 80;
 const LABEL_WIDTH: usize = 10;
 /// The stub's preview column, with its brackets.
 const PREVIEW_WIDTH: usize = 49;
-/// A message's preview before the stub cuts it: longer ones keep 47 characters.
-const PREVIEW_CUT: usize = 50;
 
 /// The faces sections and details use, which the extension declares (`crate::FACES`).
 pub mod face {
@@ -94,14 +92,21 @@ fn pad(s: &str, cols: usize) -> String {
     format!("{s}{}", " ".repeat(cols.saturating_sub(width(s))))
 }
 
-/// A path cut to `max` characters from the left, starting with `…` when it's cut.
+/// Keep the end of a path within `max` display columns.
 pub fn truncate_path_left(path: &str, max: usize) -> String {
-    let n = path.chars().count();
-    if n <= max {
+    if width(path) <= max {
         return path.to_string();
     }
-    let keep: String = path.chars().skip(n - (max - 1)).collect();
-    format!("…{keep}")
+    let mut room = max.saturating_sub(1);
+    let mut start = path.len();
+    for (i, g) in path.grapheme_indices(true).rev() {
+        let Some(left) = room.checked_sub(cluster_width(g)) else {
+            break;
+        };
+        room = left;
+        start = i;
+    }
+    format!("…{}", &path[start..])
 }
 
 /// A marginal input count in 4 columns: `NNNk` below a million, `N.Nm` below ten, else `NNm`.
@@ -184,8 +189,18 @@ pub fn stub_line(
     tokens: Option<u64>,
     zone: &TimeZone,
 ) -> String {
+    stub_line_at(stub, time, tokens, zone, 0)
+}
+
+fn stub_line_at(
+    stub: &str,
+    time: Option<Timestamp>,
+    tokens: Option<u64>,
+    zone: &TimeZone,
+    indent: usize,
+) -> String {
     let (label, preview) = match split_stub(stub) {
-        Some((label, preview)) if width(label) <= LABEL_WIDTH => (label, preview),
+        Some((label, preview)) if width(label) <= LABEL_WIDTH - indent => (label, preview),
         Some((_, preview)) => ("[event]", preview),
         None => ("[event]", ""),
     };
@@ -202,8 +217,9 @@ pub fn stub_line(
     };
     let content = truncate_width(content, PREVIEW_WIDTH - 2, "");
     let mut line = format!(
-        "{}[{}]",
-        pad(label, LABEL_WIDTH),
+        "{}{}[{}]",
+        " ".repeat(indent),
+        pad(label, LABEL_WIDTH - indent),
         pad(&content, PREVIEW_WIDTH - 2)
     );
     let tokens = tokens.map(format_tokens);
@@ -232,15 +248,27 @@ fn split_stub(s: &str) -> Option<(&str, &str)> {
     (whole && !preview.contains('\n')).then_some((label, preview))
 }
 
-/// A message's text on one line, cut to 47 characters and `...` past 50, for a stub's preview.
+/// A single-line preview, limited by display width rather than character count.
 pub fn preview(content: &str) -> String {
-    let flat = content.replace('\n', " ");
-    if flat.chars().count() > PREVIEW_CUT {
-        let cut: String = flat.chars().take(PREVIEW_CUT - 3).collect();
-        format!("{cut}...")
-    } else {
-        flat
-    }
+    truncate_width(&content.replace('\n', " "), PREVIEW_WIDTH - 2, "")
+}
+
+pub(crate) fn tool_stub(
+    count: usize,
+    time: Option<Timestamp>,
+    tokens: Option<u64>,
+    zone: &TimeZone,
+) -> String {
+    let center = format!(" [{count}] ");
+    let rules = PREVIEW_WIDTH - 2 - center.len();
+    let left = "─".repeat(rules / 2);
+    let right = "─".repeat(rules - rules / 2);
+    stub_line(
+        &format!("[tool] [{left}{center}{right}]"),
+        time,
+        tokens,
+        zone,
+    )
 }
 
 /// Your message's stub, as a send draws it before orchid has it: `[user] [preview]` with the
@@ -321,10 +349,15 @@ fn is_empty_result(content: &Value) -> bool {
 /// How an event shows: its stubs, in `zone`'s time. `restoring` shows your own messages, which
 /// a live chat drew when you sent them.
 pub fn shown(event: &Event, restoring: bool, zone: &TimeZone) -> Shown {
+    shown_at(event, restoring, zone, 0)
+}
+
+pub(crate) fn shown_at(event: &Event, restoring: bool, zone: &TimeZone, indent: usize) -> Shown {
     if !shows(event, restoring) {
         return Shown::Nothing;
     }
-    let line = |stub: &str| stub_line(stub, event.timestamp, event.marginal_input(), zone);
+    let line =
+        |stub: &str| stub_line_at(stub, event.timestamp, event.marginal_input(), zone, indent);
     let one = |stub: String, face, lazy| {
         Shown::Sections(vec![Section {
             stub: line(&stub),
@@ -377,24 +410,16 @@ pub fn shown(event: &Event, restoring: bool, zone: &TimeZone) -> Shown {
 /// `[edit] [path]`, and `[tool] [name]` for a tool orchid doesn't have.
 fn call_stub(call: &ToolCall) -> String {
     match call.tool() {
-        Tool::Bash { cmd } => {
-            let flat = cmd.unwrap_or_default().replace('\n', " ");
-            let shown = if flat.chars().count() > 45 {
-                format!("{}...", flat.chars().take(42).collect::<String>())
-            } else {
-                flat
-            };
-            format!("[bash] [{shown}]")
-        }
+        Tool::Bash { cmd } => format!("[bash] [{}]", preview(&cmd.unwrap_or_default())),
         Tool::Read { paths } => match paths.as_slice() {
-            [one] => format!("[read] [{}]", truncate_path_left(one, 45)),
+            [one] => format!("[read] [{}]", truncate_path_left(one, PREVIEW_WIDTH - 2)),
             [] => "[read] []".into(),
             many => format!("[read] [{} files]", many.len()),
         },
         Tool::Edit { path, .. } => {
             format!(
                 "[edit] [{}]",
-                truncate_path_left(&path.unwrap_or_default(), 45)
+                truncate_path_left(&path.unwrap_or_default(), PREVIEW_WIDTH - 2)
             )
         }
         Tool::Other => format!("[tool] [{}]", call.name),
@@ -804,10 +829,10 @@ mod tests {
     }
 
     #[test]
-    fn a_long_command_shows_its_first_42_characters() {
+    fn a_long_command_fills_the_preview() {
         let cmd = "a".repeat(50);
         let s = sections(&call("bash", &format!(r#"{{"cmd":"{cmd}"}}"#)), false);
-        let want = format!("[bash]    [{}{}]", "a".repeat(42), " ".repeat(5));
+        let want = format!("[bash]    [{}]", "a".repeat(47));
         assert!(s[0].stub.starts_with(&want), "{:?}", s[0].stub);
     }
 
