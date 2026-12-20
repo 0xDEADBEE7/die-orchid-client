@@ -123,8 +123,8 @@ pub mod face {
     pub const BROWSER_ACTIVE: &str = "orchid-session-browser-active";
     /// The browser's STATUS otherwise (`orchid-session-browser-idle`).
     pub const BROWSER_IDLE: &str = "orchid-session-browser-idle";
-    /// The brackets and glyph of an active spinner.
-    pub const RUNNING_SPINNER: &str = "orchid-running-spinner";
+    /// The full status row of a running session.
+    pub const RUNNING_STATUS: &str = "orchid-running-status";
     pub(crate) const RELATION_PREVIEW: &str = "orchid-relation-preview";
 }
 
@@ -742,7 +742,7 @@ impl Extension for Orchid {
             reg.face(name, Some(parent), style);
         }
         let white = Style::new().fg(Rgb::hex("#ffffff"));
-        reg.face(face::RUNNING_SPINNER, Some("default"), white);
+        reg.face(face::RUNNING_STATUS, Some("default"), white);
         reg.face(face::RELATION_PREVIEW, Some("default"), white);
         reg.command("orchid", "Open the orchid session browser.", |ctx, _| {
             browser::show(ctx)

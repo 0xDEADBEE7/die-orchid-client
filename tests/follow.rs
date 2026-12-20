@@ -111,11 +111,10 @@ fn assert_status_colors(h: &mut Harness, status: &str, running: bool) -> usize {
     let row = (0..scene.rows)
         .find(|&row| scene.row_text(row).ends_with(status))
         .expect("status on screen");
-    let start = 80 - parse::width(status);
-    let cells = scene.row(row);
-    assert!(cells[start..77].iter().all(|c| c.fg == shadow));
-    let spinner = if running { Rgb::hex("#ffffff") } else { shadow };
-    assert!(cells[77..80].iter().all(|c| c.fg == spinner));
+    let fg = if running { Rgb::hex("#ffffff") } else { shadow };
+    for (col, cell) in scene.row(row)[..80].iter().enumerate() {
+        assert_eq!(cell.fg, fg, "status row {row}, column {col}");
+    }
     row
 }
 
@@ -308,6 +307,7 @@ fn linked_external_turn_restarts_when_running_metadata_arrives_late() {
     fixtures::append(root.path(), ID, &[fixtures::message("u", "user", "go")]);
     h.advance(SLOW);
     check_linked_turn(&h, b, w, 0);
+    assert_status_colors(&mut h, "[~63k][94%][⣿]", false);
     linked_session(&root, "running");
     fixtures::append(
         root.path(),
@@ -320,12 +320,9 @@ fn linked_external_turn_restarts_when_running_metadata_arrives_late() {
         assert_eq!(screen.matches("[~63k][94%]").count(), 1, "{screen}");
         let row = screen.lines().find(|l| l.starts_with('.')).unwrap();
         assert_eq!(row.ends_with("[⣿]"), !running, "{screen}");
-        let offset = row.find('[').unwrap();
-        let y = assert_status_colors(h, &row[offset..], running);
-        let dim = h.face_style("shadow").unwrap().fg.unwrap();
+        let y = assert_status_colors(h, row, running);
         let sep = h.face_style("orchid-chat-separator").unwrap().fg.unwrap();
         let scene = h.scene();
-        assert_eq!(scene.row(y)[0].fg, dim, "relation link");
         assert_eq!(scene.row(y + 1)[77].fg, sep, "separator below spinner");
         row.to_owned()
     };
@@ -820,6 +817,15 @@ fn hover_follows_the_child_across_status_groups() {
     assert!(keys(&mut h, "0").is_empty());
     h.run_until_idle();
     assert!(assert_white_hover(&mut h, "preview of parent").ends_with("[~63k][⣿]"));
+    let status = |h: &mut Harness, prefix: &str, running: bool| {
+        let screen = h.screen();
+        let row = screen
+            .lines()
+            .find(|line| line.starts_with(prefix))
+            .unwrap();
+        assert_status_colors(h, row, running);
+    };
+    status(&mut h, "^ :: .", true);
     assert_eq!(text(&h, b), original);
     keys(&mut h, "l");
     assert!(!h.screen().contains("preview of"));
@@ -827,9 +833,14 @@ fn hover_follows_the_child_across_status_groups() {
     h.run_until_idle();
     assert!(h.screen().contains("preview of alpha"));
     assert_eq!(text(&h, b), original);
+    write("running", "idle");
+    h.advance(FAST);
+    h.run_until_idle();
+    status(&mut h, "^ : ..", true);
     write("idle", "idle");
     h.advance(FAST);
     h.run_until_idle();
+    status(&mut h, "^ : ..", false);
     let screen = text(&h, b);
     assert_eq!(cursor(&h, b, w), screen.find("^ : ..").unwrap() + 4);
     assert!(h.screen().contains("preview of alpha"));
@@ -1115,6 +1126,26 @@ fn the_indicator_ticks_while_a_turn_runs_and_finishes_on_each_of_orchids_ends() 
         let now = h.with_ext(|o: &mut Orchid, _| o.session(ID).map(|s| s.status.as_str()));
         assert_eq!(now.unwrap(), Some(end));
     }
+}
+
+#[test]
+fn a_new_turn_dims_the_previous_status_even_before_it_was_seen_stopping() {
+    let root = TempRoot::new("status-rollover");
+    let mut h = harness(&root, &FakeRunner::new());
+    opened(&mut h, &root, meta("running"), &[]);
+    assert_status_colors(&mut h, "[~63k][⢹]", true);
+
+    let mut m = meta("running");
+    m.marginal_input = 84_000;
+    m.write(root.path());
+    fixtures::append(root.path(), ID, &[fixtures::message("u", "user", "next")]);
+    h.advance(FAST);
+
+    let screen = h.screen();
+    let previous = screen.lines().find(|row| row.contains("[~63k]")).unwrap();
+    let current = screen.lines().find(|row| row.contains("[~84k]")).unwrap();
+    assert_status_colors(&mut h, previous, false);
+    assert_status_colors(&mut h, current, true);
 }
 
 #[test]

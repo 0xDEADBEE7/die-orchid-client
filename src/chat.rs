@@ -280,8 +280,7 @@ impl Live {
             let line = indicator::line_with_quota(0, finished, tokens, remaining);
             b.push("\n");
             if running {
-                indicator::push(&mut b, &line, finished);
-                b.push("\n");
+                b.styled(&line, indicator::row_face(finished)).push("\n");
             } else {
                 b.read_only(&(line + "\n"), Some(indicator::FACE));
             }
@@ -430,7 +429,7 @@ impl Live {
     ) -> Result {
         self.clear_links(ctx)?;
         self.tools = None;
-        self.indicator = None;
+        self.dim_indicator(ctx)?;
         let stub = Section {
             stub: parse::user_stub(content, time, tokens, &self.env.zone),
             face: face::USER_STUB,
@@ -474,9 +473,9 @@ impl Live {
         let remaining = self.meta.as_ref().and_then(|m| m.remaining_percent);
         let row = indicator::line_with_quota(0, finished, tokens, remaining);
         let mut b = Build::new();
-        b.push("\n");
-        indicator::push(&mut b, &row, finished);
-        b.push("\n");
+        b.push("\n")
+            .styled(&row, indicator::row_face(finished))
+            .push("\n");
         let t = ctx.text(self.buf)?;
         let at = self.cursor.at(t);
         if at == self.input.at(t) {
@@ -492,6 +491,13 @@ impl Live {
         line.set(t, self.cursor.at(t) + 1)?;
         if !finished {
             self.start_indicator(ctx, line, tokens);
+        }
+        Ok(())
+    }
+
+    fn dim_indicator(&mut self, ctx: &mut Ctx) -> Result {
+        if let Some(ind) = self.indicator.take() {
+            ind.dim(ctx.text_mut(self.buf)?)?;
         }
         Ok(())
     }
@@ -693,7 +699,7 @@ impl Live {
         let id = self.id.clone().unwrap_or_default();
         self.gone = true;
         self.polling = None;
-        self.indicator = None;
+        self.dim_indicator(ctx)?;
         self.dismiss_preview(ctx)?;
         self.system(
             ctx,

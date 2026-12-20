@@ -193,11 +193,10 @@ impl Preview {
         lines.extend(t.lines.iter().map(|e| e.line.clone().truncated(width)));
         lines.resize(end - 2, Line::default());
         let status = indicator::line(self.frame, !t.running, t.tokens);
-        let mut line = Line::default();
-        for (text, face) in indicator::segments(&status[parse::WIDTH - width..], !t.running) {
-            line.push(text, Some(face));
-        }
-        lines.push(line);
+        lines.push(Line::new(
+            &status[parse::WIDTH - width..],
+            Some(indicator::row_face(!t.running)),
+        ));
         let name = parse::truncate_width(&t.workspace, width - 4, "..");
         let pad = width - parse::width(&name) - 4;
         let label = format!(

@@ -1,11 +1,12 @@
 //! A turn's right-aligned marginal input and activity spinner.
 
-use crate::sections::{Build, Mark};
+use crate::sections::Mark;
 use crate::{face, parse};
-use die_core::{BufferId, Ctx, Deco, Origin, Result, Selection, Sub, WindowId};
+use die_core::{BufferId, Ctx, Deco, Origin, Result, Selection, Sub, TextBuf, WindowId};
+use std::ops::Range;
 use std::time::Duration;
 
-/// The dim face for the status outside an active spinner.
+/// The dim face for stopped and historical status rows.
 pub const FACE: &str = "shadow";
 
 /// How often the line is drawn again while the turn runs.
@@ -36,23 +37,25 @@ pub(crate) fn line_with_quota(
     parse::right_aligned("", &format!("{count}{quota}[{dot}]"))
 }
 
-/// Split a status row into its dim prefix and, while running, the bright bracketed spinner.
-pub(crate) fn segments(row: &str, finished: bool) -> impl Iterator<Item = (&str, &'static str)> {
-    let split = if finished {
-        row.len()
-    } else {
-        row.rfind('[').expect("bracketed spinner")
-    };
-    let (dim, spinner) = row.split_at(split);
-    [(dim, FACE), (spinner, face::RUNNING_SPINNER)]
-        .into_iter()
-        .filter(|(text, _)| !text.is_empty())
+pub(crate) fn row_face(finished: bool) -> &'static str {
+    if finished { FACE } else { face::RUNNING_STATUS }
 }
 
-pub(crate) fn push(b: &mut Build, row: &str, finished: bool) {
-    for (text, face) in segments(row, finished) {
-        b.styled(text, face);
-    }
+fn recolor(t: &mut TextBuf, row: Range<usize>, finished: bool) -> Result {
+    let face = row_face(finished);
+    // A full-row span survives edits to the spinner or link prefix.
+    let old = t.decorations_at(row.start).find(|(_, d)| {
+        d.range.start == row.start
+            && (d.range.end == row.end || d.range.end == row.end + 1)
+            && matches!(d.deco, Deco::Face(FACE | face::RUNNING_STATUS))
+    });
+    let replace = match old {
+        Some((_, d)) if matches!(d.deco, Deco::Face(f) if f == face) => return Ok(()),
+        Some((id, _)) => Some(id),
+        None => None,
+    };
+    t.redecorate(replace.as_slice(), vec![(row, Deco::Face(face))])?;
+    Ok(())
 }
 
 /// A turn's indicator, while it runs.
@@ -110,39 +113,19 @@ impl Indicator {
         }
         new = parse::right_aligned(links, new.trim_start());
         if old == new {
-            return Ok(());
+            return recolor(t, start..end, finished);
         }
         let on = |p: &usize| (start..=end).contains(p);
         let on_it: Vec<(WindowId, Selection)> = crate::chat::selections(t, &windows)
             .into_iter()
             .filter(|(_, s)| on(&s.anchor) || on(&s.head))
             .collect();
-        // Rebuild the row's faces: replacement collapses interior span endpoints.
-        let line_end = start + (end - start + 1).min(rest.len());
-        let old_faces: Vec<_> = t
-            .decorations()
-            .filter(|(_, d)| {
-                start <= d.range.start
-                    && d.range.start < end
-                    && d.range.end <= line_end
-                    && matches!(d.deco, Deco::Face(FACE | face::RUNNING_SPINNER))
-            })
-            .map(|(id, _)| id)
-            .collect();
-        let mut at = start;
-        let new_faces = segments(&new, finished)
-            .map(|(text, face)| {
-                let range = at..at + text.len();
-                at = range.end;
-                (range, Deco::Face(face))
-            })
-            .collect();
         let len = new.len();
         t.tx(Origin::Extension)
             .silent()
             .replace(start..end, new)
             .commit()?;
-        t.redecorate(&old_faces, new_faces)?;
+        recolor(t, start..start + len, finished)?;
         let moved = |p: usize| match p {
             p if p < start => p,
             p if p <= end => start + (p - start).min(len),
@@ -150,6 +133,20 @@ impl Indicator {
         };
         for (w, sel) in on_it {
             t.set_selection(w, crate::chat::shifted(sel, moved));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn dim(&self, t: &mut TextBuf) -> Result {
+        let Some(start) = self.at.pos(t) else {
+            return Ok(());
+        };
+        let running = t.decorations_at(start).find_map(|(id, d)| {
+            (d.range.start == start && matches!(d.deco, Deco::Face(face::RUNNING_STATUS)))
+                .then(|| (id, d.range.clone()))
+        });
+        if let Some((id, range)) = running {
+            t.redecorate(&[id], vec![(range, Deco::Face(FACE))])?;
         }
         Ok(())
     }

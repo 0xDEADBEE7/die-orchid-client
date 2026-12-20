@@ -511,13 +511,12 @@ fn preview_follows_the_selected_session_without_opening_a_chat() {
     assert!(lines(&mut h)[12].starts_with("[tool]"));
     let check_status = |h: &mut Harness, running: bool| {
         let dim = h.face_style("shadow").unwrap().fg.unwrap();
-        let spinner = if running { Rgb::hex("#ffffff") } else { dim };
+        let fg = if running { Rgb::hex("#ffffff") } else { dim };
         let sep = h.face_style(face::SEPARATOR).unwrap().fg.unwrap();
         let scene = h.scene();
         let status = scene.row_text(15);
         assert_eq!(status.ends_with("[⣿]"), !running);
-        assert!(scene.row(15)[..77].iter().all(|c| c.fg == dim));
-        assert!(scene.row(15)[77..80].iter().all(|c| c.fg == spinner));
+        assert!(scene.row(15)[..80].iter().all(|c| c.fg == fg));
         assert_eq!(scene.row(16)[77].fg, sep);
         status
     };
