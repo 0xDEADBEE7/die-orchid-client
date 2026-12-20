@@ -8,7 +8,7 @@
 
 use die_test_cap as _;
 
-use die_core::{BufferId, Deco, Harness, Side, State, WindowId, parse_keys};
+use die_core::{BufferId, Deco, Harness, Rgb, Side, State, WindowId, parse_keys};
 use die_orchid_client::cli::{Call, FakeRunner, Reply};
 use die_orchid_client::fixtures::{self, Meta, TempRoot};
 use die_orchid_client::poll::{FAST, SLOW};
@@ -102,6 +102,21 @@ fn indicator_row(h: &mut Harness) -> Option<String> {
     all.into_iter()
         .rev()
         .find(|r| r.trim_start().starts_with("[~"))
+}
+
+/// Check the rendered status and return its row so callers can check its neighbors.
+fn assert_status_colors(h: &mut Harness, status: &str, running: bool) -> usize {
+    let shadow = h.face_style("shadow").unwrap().fg.unwrap();
+    let scene = h.scene();
+    let row = (0..scene.rows)
+        .find(|&row| scene.row_text(row).ends_with(status))
+        .expect("status on screen");
+    let start = 80 - parse::width(status);
+    let cells = scene.row(row);
+    assert!(cells[start..77].iter().all(|c| c.fg == shadow));
+    let spinner = if running { Rgb::hex("#ffffff") } else { shadow };
+    assert!(cells[77..80].iter().all(|c| c.fg == spinner));
+    row
 }
 
 fn period(h: &mut Harness) -> Option<Duration> {
@@ -287,20 +302,28 @@ fn linked_external_turn_restarts_when_running_metadata_arrives_late() {
         &[fixtures::message("a", "assistant", "reply")],
     );
     h.advance(SLOW);
-    let status = |h: &mut Harness| {
+    let status = |h: &mut Harness, running: bool| {
         let screen = h.screen();
         assert_eq!(screen.matches("[~63k][94%]").count(), 1, "{screen}");
         let row = screen.lines().find(|l| l.starts_with('.')).unwrap();
-        assert!(!row.contains("[⣿]"), "{screen}");
+        assert_eq!(row.ends_with("[⣿]"), !running, "{screen}");
+        let offset = row.find('[').unwrap();
+        let y = assert_status_colors(h, &row[offset..], running);
+        let dim = h.face_style("shadow").unwrap().fg.unwrap();
+        let sep = h.face_style("orchid-chat-separator").unwrap().fg.unwrap();
+        let scene = h.scene();
+        assert_eq!(scene.row(y)[0].fg, dim, "relation link");
+        assert_eq!(scene.row(y + 1)[77].fg, sep, "separator below spinner");
         row.to_owned()
     };
-    let first = status(&mut h);
+    let first = status(&mut h, true);
     h.advance(indicator::TICK);
-    assert_ne!(first, status(&mut h));
+    assert_ne!(first, status(&mut h, true));
     h.advance(FAST);
-    status(&mut h);
+    status(&mut h, true);
     linked_session(&root, "idle");
     h.advance(FAST);
+    status(&mut h, false);
     check_linked_turn(&h, b, w, 0);
 }
 
@@ -427,9 +450,29 @@ fn hover_shows_only_latest_stub_and_live_child_status() {
     assert!(!screen.contains("11:16:46"));
     assert!(!screen.contains("stale"));
     assert!(!screen.contains("[~42k][⣿]"));
+    let check_colors = |h: &mut Harness, running: bool| {
+        let screen = h.screen();
+        let line = screen.lines().find(|l| l.contains("third update")).unwrap();
+        let start = line.rfind("[~42k]").unwrap();
+        let status = &line[start..];
+        assert_eq!(status.ends_with("[⣿]"), !running);
+        let y = assert_status_colors(h, status, running);
+        let adjacent = parse::width(&line[..start]) - 1;
+        let fg = h.face_style("default").unwrap().fg.unwrap();
+        assert_eq!(h.scene().row(y)[adjacent].fg, fg);
+        status.to_owned()
+    };
+    let first = check_colors(&mut h, true);
     h.advance(SLOW);
     h.run_until_idle();
-    assert_ne!(screen, h.screen());
+    assert_ne!(first, check_colors(&mut h, true));
+    let mut child = Meta::new("alpha");
+    child.status = "idle".into();
+    child.marginal_input = 42000;
+    child.write(root.path());
+    h.advance(SLOW);
+    h.run_until_idle();
+    check_colors(&mut h, false);
     keys(&mut h, "l");
     assert!(!h.screen().contains("orchids"));
     assert_eq!(input(&h, b), "draft");
@@ -923,6 +966,7 @@ fn the_indicator_ticks_while_a_turn_runs_and_finishes_on_each_of_orchids_ends() 
             }
             let row = indicator_row(&mut h).unwrap();
             assert_eq!(row.trim_start(), format!("[~63k][{dot}]"));
+            assert_status_colors(&mut h, row.trim_start(), true);
         }
         h.advance(SECOND);
         let running = h.with_ext(|o: &mut Orchid, _| o.session(ID).map(|s| s.status));
@@ -937,6 +981,7 @@ fn the_indicator_ticks_while_a_turn_runs_and_finishes_on_each_of_orchids_ends() 
         assert!(h.advance(FAST).is_empty());
         let finished = format!("{}[~76k][⣿]", " ".repeat(71));
         assert_eq!(indicator_row(&mut h), Some(finished.clone()), "{end}");
+        assert_status_colors(&mut h, finished.trim_start(), false);
         // It stops ticking, and the poll slows.
         h.advance(3 * SECOND);
         assert_eq!(indicator_row(&mut h), Some(finished), "{end}");
@@ -999,6 +1044,7 @@ fn a_session_running_when_it_opens_streams_above_its_indicator() {
     let at = shown.iter().position(|r| r.starts_with("[user]")).unwrap();
     assert_eq!(shown.iter().filter(|r| r.contains("[~")).count(), 1);
     assert!(shown[at + 2].ends_with("[⢹]"));
+    assert_status_colors(&mut h, "[~63k][⢹]", true);
     assert_eq!(shown[at + 3], chat::separator(Some("die")));
     fixtures::append(
         root.path(),

@@ -169,7 +169,9 @@ impl Preview {
         let Some(entry) = tail.lines.last() else {
             let name = label_field(room);
             let gap = width - parse::width(status) - parse::width(&name) - 2;
-            return Some(format!("[{name}]{:gap$}{status}", "").into());
+            let mut hint = die_core::Styled::from(format!("[{name}]{:gap$}", ""));
+            append_status(&mut hint, status, !tail.running);
+            return Some(hint);
         };
         // Two bracket pairs and the second four-space gap.
         let fields = room.checked_sub(8)?;
@@ -181,11 +183,12 @@ impl Preview {
         let pad = cols - parse::width(&text);
         let prefix = format!("[{name}]    ");
         let stub = format!("[{kind}][{text}{:pad$}]", "");
-        let mut hint = die_core::Styled::from(format!("{prefix}{stub}    {status}"));
+        let mut hint = die_core::Styled::from(format!("{prefix}{stub}    "));
         if matches!(entry.kind, "stop" | "fail") {
             hint.faces
                 .push((prefix.len()..prefix.len() + stub.len(), face::FAILURE_STUB));
         }
+        append_status(&mut hint, status, !tail.running);
         Some(hint)
     }
 
@@ -198,10 +201,11 @@ impl Preview {
         lines.extend(t.lines.iter().map(|e| e.line.clone().truncated(width)));
         lines.resize(end - 2, Line::default());
         let status = indicator::line(self.frame, !t.running, t.tokens);
-        lines.push(Line::new(
-            &status[parse::WIDTH - width..],
-            Some(indicator::FACE),
-        ));
+        let mut line = Line::default();
+        for (text, face) in indicator::segments(&status[parse::WIDTH - width..], !t.running) {
+            line.push(text, Some(face));
+        }
+        lines.push(line);
         let name = parse::truncate_width(&t.workspace, width - 4, "..");
         let pad = width - parse::width(&name) - 4;
         let label = format!(
@@ -210,6 +214,14 @@ impl Preview {
             "─".repeat(pad - pad / 2)
         );
         lines.push(Line::new(&label, Some(face::SEPARATOR)));
+    }
+}
+
+fn append_status(hint: &mut die_core::Styled, status: &str, finished: bool) {
+    for (text, face) in indicator::segments(status, finished) {
+        let at = hint.text.len();
+        hint.text.push_str(text);
+        hint.faces.push((at..hint.text.len(), face));
     }
 }
 
