@@ -318,12 +318,47 @@ pub enum Piece {
     Section(Section, Vec<Piece>),
 }
 
+/// Only Orchid's complete notification envelope, never a tag quoted in a message.
+fn child_body(content: &str) -> Option<&str> {
+    let envelope = content
+        .strip_prefix("<subagent id=\"")?
+        .strip_suffix("</subagent>")?;
+    let (id, rest) = envelope.split_once("\" status=\"")?;
+    let (status, body) = rest.split_once("\">")?;
+    let uuid = id.len() == 36
+        && id.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        });
+    if !uuid
+        || !matches!(
+            status,
+            "idle" | "running" | "failed" | "cancelled" | "terminated"
+        )
+    {
+        return None;
+    }
+    if body.contains("<subagent") || body.contains("</subagent") {
+        return None;
+    }
+    Some(body)
+}
+
+pub(crate) fn user_turn(event: &Event) -> Option<&str> {
+    match &event.kind {
+        EventKind::Message { role, content } if role == "user" && child_body(content).is_none() => {
+            Some(content)
+        }
+        _ => None,
+    }
+}
+
 /// Whether an event shows at all ([`shown`] isn't [`Shown::Nothing`]), without laying it out:
 /// what a restore counts toward its limit. `restoring` shows your own messages too.
 pub fn shows(event: &Event, restoring: bool) -> bool {
     match &event.kind {
         EventKind::Message { role, content } => match role.as_str() {
-            "user" => restoring && !content.is_empty(),
+            "user" => !content.is_empty() && (restoring || child_body(content).is_some()),
             "assistant" => !content.is_empty(),
             _ => false,
         },
@@ -366,11 +401,18 @@ pub(crate) fn shown_at(event: &Event, restoring: bool, zone: &TimeZone, indent: 
         }])
     };
     match &event.kind {
-        EventKind::Message { role, content } if role == "user" => one(
-            format!("[user] [{}]", preview(content)),
-            face::USER_STUB,
-            false,
-        ),
+        EventKind::Message { role, content } if role == "user" => match child_body(content) {
+            Some(body) => one(
+                format!("[chld] [{}]", preview(body.trim())),
+                face::STUB,
+                true,
+            ),
+            None => one(
+                format!("[user] [{}]", preview(content)),
+                face::USER_STUB,
+                false,
+            ),
+        },
         EventKind::Message { content, .. } => {
             one(format!("[agnt] [{}]", preview(content)), face::STUB, true)
         }
@@ -445,7 +487,9 @@ fn is_file_map(content: &Value) -> bool {
 pub fn detail(event: &Event, index: usize) -> Vec<Piece> {
     let text = |s: String| vec![Piece::Text(s, None)];
     match &event.kind {
-        EventKind::Message { role, content } if role == "user" => text(content.clone()),
+        EventKind::Message { role, content } if role == "user" => {
+            text(child_body(content).unwrap_or(content).to_owned())
+        }
         EventKind::Message { content, .. } => vec![
             Piece::Text("Assistant: ".into(), Some(face::ASSISTANT)),
             Piece::Text(content.clone(), None),
@@ -717,6 +761,38 @@ mod tests {
         );
         let empty = event(r#"{"type":"message","role":"assistant","content":""}"#);
         assert_eq!(shown(&empty, true, &sydney()), Shown::Nothing);
+    }
+
+    #[test]
+    fn only_complete_user_notifications_are_children() {
+        let id = "68053eda-5782-4588-bdbb-d924130874dc";
+        let body = "\n  raw <text> &amp;\nsecond line  \n";
+        let tag = format!(r#"<subagent id="{id}" status="idle">{body}</subagent>"#);
+        let message =
+            |role: &str, content: &str| event(&crate::fixtures::message("m", role, content));
+        let child = message("user", &tag);
+        assert!(user_turn(&child).is_none());
+        assert_eq!(flat(&detail(&child, 0)), body);
+        assert!(
+            sections(&message("assistant", &tag), false)[0]
+                .stub
+                .starts_with("[agnt]")
+        );
+        for content in [
+            format!("quote: {tag}"),
+            format!("{tag} trailing"),
+            format!("{tag}{tag}"),
+            tag.replace(id, "bad-id"),
+            tag.replace("idle", ""),
+            tag.replace("status", "state"),
+            tag.replace("</subagent>", ""),
+        ] {
+            let e = message("user", &content);
+            assert_eq!(user_turn(&e), Some(content.as_str()));
+            assert!(!shows(&e, false));
+            assert!(sections(&e, true)[0].stub.starts_with("[user]"));
+            assert_eq!(flat(&detail(&e, 0)), content);
+        }
     }
 
     #[test]

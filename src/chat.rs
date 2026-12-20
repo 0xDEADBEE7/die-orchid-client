@@ -44,7 +44,7 @@ use crate::indicator::{self, Indicator};
 use crate::parse::{self, Piece, Section, WIDTH};
 use crate::poll::{self, Polling};
 use crate::sections::{self, Anchor, Build, Key, Mark, Sections, Toggled, ToolGroup};
-use crate::store::{self, Event, EventKind, Metadata, Restored, Tail};
+use crate::store::{self, Event, Metadata, Restored, Tail};
 use crate::{Kind, Options, Orchid, face, log};
 use die_core::session::{Value, json};
 use die_core::{
@@ -649,9 +649,7 @@ impl Live {
         {
             return Ok(());
         }
-        if let EventKind::Message { role, content } = &event.kind
-            && role == "user"
-        {
+        if let Some(content) = parse::user_turn(&event) {
             if content.is_empty() {
                 return Ok(());
             }
@@ -946,7 +944,7 @@ fn dir_name(dir: &Path) -> String {
 }
 
 fn is_user(e: &Event) -> bool {
-    matches!(&e.kind, EventKind::Message { role, .. } if role == "user")
+    parse::user_turn(e).is_some()
 }
 
 /// Render visible events and return the tool run still open at the tail.

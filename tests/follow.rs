@@ -188,6 +188,88 @@ fn late_events_stay_above_the_restored_indicator() {
     assert_eq!(cursor(&h, b, w), t.len());
 }
 
+fn child_notice(id: &str, body: &str) -> String {
+    let content = format!(r#"<subagent id="{ID}" status="idle">{body}</subagent>"#);
+    fixtures::message(id, "user", &content)
+}
+
+fn check_notices(h: &mut Harness, b: BufferId, w: WindowId) {
+    let t = text(h, b);
+    assert_eq!(t.matches("[chld]").count(), 2, "{t}");
+    assert!(!t.contains("subagent"));
+    let first = t.lines().find(|s| s.starts_with("[chld]")).unwrap();
+    assert!(first.starts_with("[chld]    [Committed locally"));
+    assert!(first.ends_with("[ 63k] [11:16:46]"));
+    assert_eq!(parse::width(first), 80);
+    assert!(t.contains("[chld]    [Second child"));
+    assert!(
+        !h.screen()
+            .lines()
+            .any(|l| l.starts_with("  indented detail"))
+    );
+    h.text_mut(b).unwrap().set_cursor(w, t.find(first).unwrap());
+    assert!(keys(h, "<Tab>").is_empty());
+    assert!(text(h, b).contains("\nCommitted locally\n\n  indented detail <ok> & done\n"));
+    assert!(h.screen().contains("  indented detail <ok> & done"));
+}
+
+#[test]
+fn child_notifications_stream_inline_and_reopen_without_turn_boundaries() {
+    let root = TempRoot::new("child-notices");
+    let fake = FakeRunner::new();
+    let mut h = harness(&root, &fake);
+    let (b, w) = opened(
+        &mut h,
+        &root,
+        meta("running"),
+        &[fixtures::message("u", "user", "start")],
+    );
+    keys(&mut h, "idraft");
+    linked_session(&root, "running");
+    fixtures::append(
+        root.path(),
+        ID,
+        &[
+            child_notice("c1", "Committed locally\n\n  indented detail <ok> & done"),
+            child_notice("c2", "Second child"),
+        ],
+    );
+    h.advance(FAST);
+    let live = text(&h, b);
+    let sep = chat::separator(Some("die"));
+    assert_eq!(live.matches(&sep).count(), 2, "{live}");
+    assert_eq!(live.matches("[~").count(), 1);
+    assert_eq!(live.matches("[user]").count(), 1);
+    assert!(live.find("Second child").unwrap() < live.find("\n.").unwrap());
+    assert_eq!(input(&h, b), "draft");
+    assert_eq!(cursor(&h, b, w), live.len());
+    linked_session(&root, "idle");
+    h.advance(FAST);
+    check_linked_turn(&h, b, w, 0);
+    keys(&mut h, "<Esc>");
+    check_notices(&mut h, b, w);
+
+    fixtures::append(
+        root.path(),
+        ID,
+        &[fixtures::message("next", "user", "next turn")],
+    );
+    h.advance(SLOW);
+    assert_eq!(text(&h, b).matches(&sep).count(), 3);
+    assert_eq!(input(&h, b), "draft");
+    let mut reopened = harness(&root, &fake);
+    chat::open(&mut reopened, ID).unwrap();
+    let b = reopened.focused_buffer().unwrap();
+    let w = reopened.focused().unwrap();
+    let restored = text(&reopened, b);
+    assert_eq!(restored.matches(&sep).count(), 2);
+    assert_eq!(restored.matches(&chat::rule()).count(), 1, "{restored}");
+    assert_eq!(restored.matches("[user]").count(), 2);
+    assert_eq!(restored.matches("[⣿]").count(), 1);
+    assert!(restored.find("Second child").unwrap() < restored.find(&chat::rule()).unwrap());
+    check_notices(&mut reopened, b, w);
+}
+
 #[test]
 fn linked_external_turn_restarts_when_running_metadata_arrives_late() {
     let root = TempRoot::new("late-running");
