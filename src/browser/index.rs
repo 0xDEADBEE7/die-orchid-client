@@ -1,13 +1,25 @@
 use super::{Browser, Row, quiet, schedule};
 use crate::cli::{Cmd, Outcome};
+use crate::store::Status;
 use crate::{Orchid, cli};
 use die_core::{BufferId, Ctx, Result, Sub};
+use jiff::Timestamp;
 use serde::Deserialize;
+use std::collections::HashMap;
 
 #[derive(Deserialize)]
 pub(super) struct Candidate {
     pub id: String,
     label: Option<String>,
+    #[serde(flatten)]
+    summary: Summary,
+}
+
+#[derive(Clone, Copy, Default, Deserialize)]
+struct Summary {
+    status: Option<Status>,
+    #[serde(default, deserialize_with = "crate::store::timestamp")]
+    updated_at: Option<Timestamp>,
 }
 
 impl Candidate {
@@ -17,15 +29,37 @@ impl Candidate {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or(&self.id)
     }
+}
 
-    pub fn row(&self, o: &Orchid, ctx: &Ctx) -> Row {
-        let known = o.session(&self.id);
+impl Index {
+    fn summary(&self, id: &str, o: &Orchid) -> Summary {
+        let page = self.summaries.get(id).copied().unwrap_or_default();
+        let Some(known) = o.session(id) else {
+            return page;
+        };
+        let status = if known.updated_at >= page.updated_at {
+            Some(known.status)
+        } else {
+            page.status.or(Some(known.status))
+        };
+        Summary {
+            status,
+            updated_at: page.updated_at.max(known.updated_at),
+        }
+    }
+
+    pub fn running(&self, id: &str, o: &Orchid) -> Option<bool> {
+        self.summary(id, o).status.map(Status::is_running)
+    }
+
+    pub fn row(&self, c: &Candidate, o: &Orchid, ctx: &Ctx) -> Row {
+        let summary = self.summary(&c.id, o);
         Row {
-            id: self.id.clone(),
-            label: self.text().to_owned(),
-            active: o.chat_buffer(ctx, &self.id).is_some(),
-            running: known.is_some_and(|s| s.status.is_running()),
-            updated_at: known.and_then(|s| s.updated_at),
+            id: c.id.clone(),
+            label: c.text().to_owned(),
+            active: o.chat_buffer(ctx, &c.id).is_some(),
+            running: summary.status.is_some_and(Status::is_running),
+            updated_at: summary.updated_at,
         }
     }
 }
@@ -39,6 +73,7 @@ struct Page {
 #[derive(Default)]
 pub(super) struct Index {
     sessions: Vec<Candidate>,
+    summaries: HashMap<String, Summary>,
     cursor: Option<String>,
     labels: Option<Vec<Candidate>>,
     page_job: Option<Sub>,
@@ -102,6 +137,9 @@ impl Index {
                 match result {
                     Ok(page) if labels => index.labels = Some(page.sessions),
                     Ok(page) => {
+                        index
+                            .summaries
+                            .extend(page.sessions.iter().map(|c| (c.id.clone(), c.summary)));
                         index.sessions.extend(page.sessions);
                         index.cursor = page.cursor;
                     }

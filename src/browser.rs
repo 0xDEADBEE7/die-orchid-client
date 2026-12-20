@@ -3,7 +3,7 @@
 //! session, the one changed last first, and a selected row you move with `j` and `k` and open
 //! with `RET`, which kills the browser. Every change draws it whole again, as seek did.
 //!
-//! Pages and search candidates come from Orchid's index; only known sessions have times and running state.
+//! Pages supply timestamps and running state; search reuses them by id.
 //!
 //! Keys, in normal state, as the owner's Emacs has them under Evil: `RET` open, `n` new, `q` quit,
 //! `r` and `g` refresh, `D` mark to delete, `S` mark to stop, `u` unmark, `x` run the marks, `/`
@@ -306,7 +306,7 @@ impl Browser {
         };
         let lines = ctx.with_ext(|o: &mut Orchid, ctx| {
             seek::render(&view, &rows, width, body, |c: &&Candidate, _, _| {
-                entry_line(&c.row(o, ctx), self.mark(&c.id), now)
+                entry_line(&self.index.row(c, o, ctx), self.mark(&c.id), now)
             })
         })?;
         if self.query.is_empty() {
@@ -594,8 +594,9 @@ fn mark_kill(ctx: &mut Ctx, args: &Args) -> Result {
     let Some(id) = ctx.with_mode(buf, |b: &mut Browser, _| b.on.clone())? else {
         return Ok(());
     };
-    let running =
-        ctx.with_ext(|o: &mut Orchid, _| o.session(&id).map(|s| s.status.is_running()))?;
+    let running = ctx.with_mode(buf, |b: &mut Browser, ctx| {
+        ctx.with_ext(|o: &mut Orchid, _| b.index.running(&id, o))
+    })??;
     if running == Some(false) {
         ctx.messages
             .push("Session has no running process to kill".into());

@@ -153,7 +153,7 @@ pub struct Metadata {
 }
 
 /// An RFC 3339 time, or None if it's missing or doesn't parse.
-fn timestamp<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Timestamp>, D::Error> {
+pub(crate) fn timestamp<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Timestamp>, D::Error> {
     let s: Option<String> = Option::deserialize(d)?;
     Ok(s.and_then(|s| s.parse().ok()))
 }

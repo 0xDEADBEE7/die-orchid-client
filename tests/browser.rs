@@ -24,7 +24,9 @@ fn harness(root: &TempRoot, fake: &FakeRunner) -> (Harness, BufferId) {
             all.sort_by_key(|s| std::cmp::Reverse(s.updated_at));
             let sessions: Vec<_> = all
                 .iter()
-                .map(|s| json!({"id":s.id,"label":s.label}))
+                .map(|s| if cmd == "list" {
+                    json!({"id":s.id,"label":s.label,"status":s.status.as_str(),"updated_at":s.updated_at.map(|t| t.to_string())})
+                } else { json!({"id":s.id,"label":s.label}) })
                 .collect();
             Reply::ok(&json!({"sessions":sessions,"cursor":null}).to_string())
         });
@@ -60,9 +62,6 @@ fn session(root: &TempRoot, id: &str, label: Option<&str>, status: &str, minutes
 
 /// `orchid`, as `\o` runs it, and everything it started.
 fn orchid(h: &mut Harness) -> BufferId {
-    // Exercise the extra columns with metadata already known to the client.
-    h.with_ext(|o: &mut Orchid, ctx| o.replace_sessions(ctx, store::scan(o.root())))
-        .unwrap();
     h.run("orchid", &Args::default()).unwrap();
     h.run_until_idle();
     h.find_buffer(BUFFER).expect("the browser")
@@ -193,7 +192,7 @@ fn indexed_pages_and_global_search_are_independent() {
                 Reply::ok(&json!({"sessions":sessions,"cursor":"opaque+/="}).to_string())
             }
             [flag, token] if flag == "--cursor" && token == "opaque+/=" => {
-                Reply::ok(r#"{"sessions":[{"id":"older"}],"cursor":null}"#)
+                Reply::ok(&json!({"sessions":[{"id":"older","status":"running","updated_at":ago(5)}],"cursor":null}).to_string())
             }
             _ => Reply::error("unexpected arguments"),
         }
@@ -207,13 +206,19 @@ fn indexed_pages_and_global_search_are_independent() {
     keys(&mut h, &"j".repeat(96));
     assert_eq!(fake.calls().len(), 2);
     keys(&mut h, "jjjjjj");
-    assert!(selected(&mut h, buf).starts_with("older"));
+    assert_eq!(
+        selected(&mut h, buf),
+        row("older", "IDLE•RUN", "5 minutes ago")
+    );
     keys(&mut h, "/ab<CR>");
     assert!(selected(&mut h, buf).starts_with("AB"));
     keys(&mut h, "j<CR>");
     assert_eq!(fake.argvs()[3][2..], ["get", "two"]);
     keys(&mut h, "d");
-    assert!(selected(&mut h, buf).starts_with("older"));
+    assert_eq!(
+        selected(&mut h, buf),
+        row("older", "IDLE•RUN", "5 minutes ago")
+    );
     keys(&mut h, "/fall");
     assert!(selected(&mut h, buf).starts_with("fallback"));
     keys(&mut h, "<C-g>");
@@ -289,8 +294,6 @@ fn r_and_g_read_the_sessions_again_and_q_quits() {
     session(&root, "s1", Some("first"), "idle", 10);
     let buf = orchid(&mut h);
     session(&root, "s2", Some("second"), "idle", 0);
-    h.with_ext(|o: &mut Orchid, ctx| o.replace_sessions(ctx, store::scan(o.root())))
-        .unwrap();
     keys(&mut h, "r");
     assert_eq!(lines(&mut h)[6], row("second", "IDLE", "just now"));
     std::fs::remove_dir_all(store::session_dir(root.path(), "s2")).unwrap();
@@ -497,8 +500,6 @@ fn a_status_that_changes_redraws_it_while_it_lives() {
     b.write(root.path());
     h.advance(SLOW);
     assert!(lines(&mut h)[6].starts_with('a'));
-    h.with_ext(|o: &mut Orchid, ctx| o.replace_sessions(ctx, store::scan(o.root())))
-        .unwrap();
     keys(&mut h, "g");
     let screen = lines(&mut h);
     assert_eq!(screen[6], row("b", "IDLE•RUN", "just now"));
@@ -507,10 +508,7 @@ fn a_status_that_changes_redraws_it_while_it_lives() {
         "the selection went with its session"
     );
     // A chat hears of it first, as it reads metadata.json, and the browser redraws then.
-    let mut info = h
-        .with_ext(|o: &mut Orchid, _| o.session("s-b").cloned())
-        .unwrap()
-        .unwrap();
+    let mut info = store::read_metadata(root.path(), "s-b").unwrap();
     info.status = Status::Idle;
     h.with_ext(|o: &mut Orchid, ctx| o.update_session(ctx, info))
         .unwrap();

@@ -14,7 +14,7 @@ The keys are in [keys.md](keys.md).
 
 - **LABEL** is the session's label or, if blank, its id.
 - **STATUS** is `ACTIVE` while a chat is open and `IDLE` otherwise. `•RUN` indicates a known running turn. Marks show `DEL` or `KILL`.
-- **UPDATED** uses cached metadata and says `N/A` when the time is unknown.
+- **UPDATED** shows the activity time from `orchid list` or newer chat metadata. Search results outside loaded pages may show `N/A` because `orchid labels` omits times and status.
 
 The selected row is highlighted, and no cursor is drawn. A window shows as many rows as fit under the six lines above them, 20 at most, and `No results` when there are none.
 
