@@ -6,7 +6,7 @@
 use die_test_cap as _;
 
 use die_core::session::json;
-use die_core::{Args, BufferId, Harness, Origin, Wrap};
+use die_core::{Args, BufferId, Harness, Origin, Rgb, Wrap};
 use die_orchid_client::browser::{self, BUFFER};
 use die_orchid_client::cli::{Call, FakeRunner, Reply};
 use die_orchid_client::fixtures::{Meta, TempRoot, append, message};
@@ -509,6 +509,19 @@ fn preview_follows_the_selected_session_without_opening_a_chat() {
     keys(&mut h, "j");
     h.run_until_idle();
     assert!(lines(&mut h)[12].starts_with("[tool]"));
+    let check_status = |h: &mut Harness, running: bool| {
+        let dim = h.face_style("shadow").unwrap().fg.unwrap();
+        let spinner = if running { Rgb::hex("#ffffff") } else { dim };
+        let sep = h.face_style(face::SEPARATOR).unwrap().fg.unwrap();
+        let scene = h.scene();
+        let status = scene.row_text(15);
+        assert_eq!(status.ends_with("[⣿]"), !running);
+        assert!(scene.row(15)[..77].iter().all(|c| c.fg == dim));
+        assert!(scene.row(15)[77..80].iter().all(|c| c.fg == spinner));
+        assert_eq!(scene.row(16)[77].fg, sep);
+        status
+    };
+    let first = check_status(&mut h, true);
     append(
         root.path(),
         "b",
@@ -520,12 +533,12 @@ fn preview_follows_the_selected_session_without_opening_a_chat() {
     assert!(screen[11].contains("hello"));
     assert!(screen[12].contains("[1]"));
     assert!(screen[13].contains("live answer"));
-    assert!(!screen[15].ends_with("[⣿]"));
+    assert_ne!(first, check_status(&mut h, true));
     b.status = "idle".into();
     b.write(root.path());
     h.advance(FAST);
     h.run_until_idle();
-    assert!(lines(&mut h)[15].ends_with("[⣿]"));
+    check_status(&mut h, false);
     append(
         root.path(),
         "b",

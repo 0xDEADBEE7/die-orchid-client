@@ -276,12 +276,14 @@ impl Live {
         // Late events belong above the current indicator, even after a completed turn.
         let cursor = b.len();
         if shown {
-            let line = indicator::line_with_quota(0, !running, tokens, remaining) + "\n";
+            let finished = !running;
+            let line = indicator::line_with_quota(0, finished, tokens, remaining);
             b.push("\n");
             if running {
-                b.styled(&line, indicator::FACE);
+                indicator::push(&mut b, &line, finished);
+                b.push("\n");
             } else {
-                b.read_only(&line, Some(indicator::FACE));
+                b.read_only(&(line + "\n"), Some(indicator::FACE));
             }
             b.read_only(&separator(label.as_deref()), Some(face::SEPARATOR))
                 .push("\n");
@@ -470,13 +472,11 @@ impl Live {
             return Ok(());
         }
         let remaining = self.meta.as_ref().and_then(|m| m.remaining_percent);
+        let row = indicator::line_with_quota(0, finished, tokens, remaining);
         let mut b = Build::new();
-        b.push("\n")
-            .styled(
-                &indicator::line_with_quota(0, finished, tokens, remaining),
-                indicator::FACE,
-            )
-            .push("\n");
+        b.push("\n");
+        indicator::push(&mut b, &row, finished);
+        b.push("\n");
         let t = ctx.text(self.buf)?;
         let at = self.cursor.at(t);
         if at == self.input.at(t) {

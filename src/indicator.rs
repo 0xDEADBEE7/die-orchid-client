@@ -1,11 +1,11 @@
 //! A turn's right-aligned marginal input and activity spinner.
 
-use crate::parse;
-use crate::sections::Mark;
-use die_core::{BufferId, Ctx, Origin, Result, Selection, Sub, WindowId};
+use crate::sections::{Build, Mark};
+use crate::{face, parse};
+use die_core::{BufferId, Ctx, Deco, Origin, Result, Selection, Sub, WindowId};
 use std::time::Duration;
 
-/// The face the line is in (Emacs's `shadow`).
+/// The dim face for the status outside an active spinner.
 pub const FACE: &str = "shadow";
 
 /// How often the line is drawn again while the turn runs.
@@ -34,6 +34,25 @@ pub(crate) fn line_with_quota(
     };
     let quota = remaining.map_or_else(String::new, |n| format!("[{n}%]"));
     parse::right_aligned("", &format!("{count}{quota}[{dot}]"))
+}
+
+/// Split a status row into its dim prefix and, while running, the bright bracketed spinner.
+pub(crate) fn segments(row: &str, finished: bool) -> impl Iterator<Item = (&str, &'static str)> {
+    let split = if finished {
+        row.len()
+    } else {
+        row.rfind('[').expect("bracketed spinner")
+    };
+    let (dim, spinner) = row.split_at(split);
+    [(dim, FACE), (spinner, face::RUNNING_SPINNER)]
+        .into_iter()
+        .filter(|(text, _)| !text.is_empty())
+}
+
+pub(crate) fn push(b: &mut Build, row: &str, finished: bool) {
+    for (text, face) in segments(row, finished) {
+        b.styled(text, face);
+    }
 }
 
 /// A turn's indicator, while it runs.
@@ -98,11 +117,32 @@ impl Indicator {
             .into_iter()
             .filter(|(_, s)| on(&s.anchor) || on(&s.head))
             .collect();
+        // Rebuild the row's faces: replacement collapses interior span endpoints.
+        let line_end = start + (end - start + 1).min(rest.len());
+        let old_faces: Vec<_> = t
+            .decorations()
+            .filter(|(_, d)| {
+                start <= d.range.start
+                    && d.range.start < end
+                    && d.range.end <= line_end
+                    && matches!(d.deco, Deco::Face(FACE | face::RUNNING_SPINNER))
+            })
+            .map(|(id, _)| id)
+            .collect();
+        let mut at = start;
+        let new_faces = segments(&new, finished)
+            .map(|(text, face)| {
+                let range = at..at + text.len();
+                at = range.end;
+                (range, Deco::Face(face))
+            })
+            .collect();
         let len = new.len();
         t.tx(Origin::Extension)
             .silent()
             .replace(start..end, new)
             .commit()?;
+        t.redecorate(&old_faces, new_faces)?;
         let moved = |p: usize| match p {
             p if p < start => p,
             p if p <= end => start + (p - start).min(len),

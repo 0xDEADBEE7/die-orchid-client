@@ -42,7 +42,8 @@ pub mod store;
 use cli::{Cli, Cmd, FakeRunner, ProcessRunner, Runner};
 use die_core::session::{Kept, Value, json};
 use die_core::{
-    Args, BufferId, Ctx, Error, Extension, PromptSpec, Registry, Result, ShowIn, Side, Style, Sub,
+    Args, BufferId, Ctx, Error, Extension, PromptSpec, Registry, Result, Rgb, ShowIn, Side, Style,
+    Sub,
 };
 use jiff::tz::{Offset, TimeZone};
 use std::cell::{OnceCell, RefCell};
@@ -122,9 +123,11 @@ pub mod face {
     pub const BROWSER_ACTIVE: &str = "orchid-session-browser-active";
     /// The browser's STATUS otherwise (`orchid-session-browser-idle`).
     pub const BROWSER_IDLE: &str = "orchid-session-browser-idle";
+    /// The brackets and glyph of an active spinner.
+    pub const RUNNING_SPINNER: &str = "orchid-running-spinner";
 }
 
-/// Every face orchid declares: its name, its parent, and bold on, off, or as the parent has it.
+/// Faces Orchid declares with inherited colors: name, parent, and optional bold override.
 /// Emacs's six faces that nothing applied aren't here.
 pub const FACES: &[(&str, &str, Option<bool>)] = &[
     (face::SEPARATOR, "shadow", None),
@@ -737,6 +740,11 @@ impl Extension for Orchid {
             let style = bold.map_or_else(Style::new, |b| Style::new().bold_is(b));
             reg.face(name, Some(parent), style);
         }
+        reg.face(
+            face::RUNNING_SPINNER,
+            Some("default"),
+            Style::new().fg(Rgb::hex("#ffffff")),
+        );
         reg.command("orchid", "Open the orchid session browser.", |ctx, _| {
             browser::show(ctx)
         });
