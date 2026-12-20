@@ -456,6 +456,18 @@ impl Live {
         self.indicator = Some(ind);
     }
 
+    fn sync_status(&mut self, ctx: &mut Ctx) -> Result {
+        let Some(meta) = self.meta.as_ref().filter(|_| !self.gone) else {
+            return Ok(());
+        };
+        let links = Links::from_meta(meta);
+        let running = meta.status.is_running();
+        if running || !links.is_empty() {
+            self.show_indicator(ctx, !running && self.sending == 0)?;
+        }
+        self.refresh_links(ctx, links)
+    }
+
     /// The indicator under the turn's events, where the next event goes, which stays above it.
     fn show_indicator(&mut self, ctx: &mut Ctx, finished: bool) -> Result {
         let tokens = self
@@ -585,7 +597,7 @@ impl Live {
             }
         };
         self.read_events(ctx)?;
-        self.sync_links(ctx)?;
+        self.sync_status(ctx)?;
         self.hover(ctx, false)?;
         let idle = status.is_some_and(|s| !s.is_running());
         if idle && self.sending == 0 && self.indicator.is_some() {
@@ -792,7 +804,7 @@ impl Live {
         match out {
             Ok(_) => {
                 self.show_indicator(ctx, false)?;
-                self.sync_links(ctx)?;
+                self.sync_status(ctx)?;
             }
             Err(e) => {
                 if let Some(i) = self.sent.iter().position(|s| s == message) {

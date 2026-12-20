@@ -71,17 +71,6 @@ impl Live {
         self.relations.target(t, t.cursor(w?)?).map(str::to_owned)
     }
 
-    pub(super) fn sync_links(&mut self, ctx: &mut Ctx) -> Result {
-        let Some(meta) = &self.meta else {
-            return Ok(());
-        };
-        let links = Links::from_meta(meta);
-        if !links.is_empty() {
-            self.show_indicator(ctx, !meta.status.is_running() && self.sending == 0)?;
-        }
-        self.refresh_links(ctx, links)
-    }
-
     pub(super) fn refresh_links(&mut self, ctx: &mut Ctx, next: Links) -> Result {
         let r = &mut self.relations;
         if next == r.links {
@@ -239,6 +228,13 @@ impl Live {
 #[cfg(test)]
 #[test]
 fn poll_before_send_callback_shares_the_turn_indicator() {
+    for linked in [false, true] {
+        check_poll_before_send_callback(linked);
+    }
+}
+
+#[cfg(test)]
+fn check_poll_before_send_callback(linked: bool) {
     use crate::{Orchid, chat, cli::FakeRunner, fixtures};
     use die_core::Harness;
     use serde_json::json;
@@ -254,7 +250,9 @@ fn poll_before_send_callback_shares_the_turn_indicator() {
     chat::open(&mut h, id).unwrap();
     let buf = h.focused_buffer().unwrap();
     let mut m: serde_json::Value = serde_json::from_str(&meta.json()).unwrap();
-    m["children"] = json!({"child": {"status": "idle"}});
+    if linked {
+        m["children"] = json!({"child": {"status": "idle"}});
+    }
     let path = crate::store::metadata_path(root.path(), id);
     chat::with_chat(&mut h, buf, |chat, ctx| {
         chat.begin_turn(ctx, "go", jiff::Timestamp::now(), None)?;
@@ -262,11 +260,15 @@ fn poll_before_send_callback_shares_the_turn_indicator() {
         m["status"] = json!("idle");
         std::fs::write(&path, m.to_string()).unwrap();
         chat.tick(ctx)?;
-        assert!(chat.indicator.is_some());
+        assert_eq!(chat.indicator.is_some(), linked);
         m["status"] = json!("running");
         std::fs::write(&path, m.to_string()).unwrap();
         chat.tick(ctx)?;
+        assert!(chat.indicator.is_some());
+        let before_callback = ctx.text(buf)?.rope().to_string();
+        assert_eq!(before_callback.matches("[~63k][").count(), 1);
         chat.sent(ctx, "go", Ok(json!({"status": "running"})))?;
+        assert_eq!(ctx.text(buf)?.rope().to_string(), before_callback);
         m["status"] = json!("idle");
         std::fs::write(&path, m.to_string()).unwrap();
         chat.tick(ctx)
@@ -274,6 +276,7 @@ fn poll_before_send_callback_shares_the_turn_indicator() {
     .unwrap();
     let text = h.text(buf).unwrap().rope().to_string();
     assert_eq!(text.matches("[⣿]").count(), 1, "{text}");
-    let row = text.lines().find(|s| s.starts_with('.')).unwrap();
+    let row = text.lines().find(|s| s.ends_with("[⣿]")).unwrap();
+    assert_eq!(row.starts_with('.'), linked);
     assert!(text.ends_with(&format!("{row}\n{}\n\n", chat::separator(Some("die")))));
 }
