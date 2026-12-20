@@ -361,10 +361,12 @@ fn the_log_keeps_its_last_lines() {
     let mut orchid = Orchid::for_tests(root.path(), FakeRunner::new());
     orchid.options.log_lines = 3;
     let (mut h, notes) = harness_with(orchid);
-    assert_eq!(h.find_buffer(log::BUFFER), None, "made at the first line");
+    assert_eq!(h.find_buffer(log::BUFFER), None);
     for i in 1..=5 {
         log::log(&mut h, &format!("line {i}")).unwrap();
     }
+    assert_eq!(h.find_buffer(log::BUFFER), None);
+    run(&mut h, "orchid-client-log", None);
     let buf = h.find_buffer(log::BUFFER).unwrap();
     let lines: Vec<String> = text(&h, buf).lines().map(String::from).collect();
     assert_eq!(lines.len(), 3, "{lines:?}");
@@ -390,8 +392,10 @@ fn the_log_keeps_its_last_lines() {
         .insert(0, "x")
         .commit();
     assert!(edit.is_err());
-    // It isn't shown: you go to it as to any buffer, as in Emacs.
-    assert_eq!(h.window_list().len(), 1);
+    log::log(&mut h, "line 6").unwrap();
+    assert!(text(&h, buf).ends_with("line 6\n"));
+    assert_eq!(text(&h, buf).lines().count(), 3);
+    assert_eq!(h.window_list().len(), 2);
     assert_eq!(h.focused_buffer(), Some(notes));
 }
 

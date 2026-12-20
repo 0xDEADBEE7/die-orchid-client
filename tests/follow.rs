@@ -108,11 +108,9 @@ fn period(h: &mut Harness) -> Option<Duration> {
     h.with_ext(|o: &mut Orchid, _| o.poll.period()).unwrap()
 }
 
-fn log_lines(h: &Harness) -> Vec<String> {
-    match h.find_buffer(log::BUFFER) {
-        Some(b) => text(h, b).lines().map(|l| l[11..].to_string()).collect(),
-        None => vec![],
-    }
+fn log_lines(h: &mut Harness) -> Vec<String> {
+    let b = log::buffer(h).unwrap();
+    text(h, b).lines().map(|l| l[11..].to_string()).collect()
 }
 
 /// A line of `events.jsonl` that happened `ago` before now, on the wall clock.
@@ -338,7 +336,7 @@ fn a_failed_send_says_so_above_the_input() {
     // What you type next is the input, under it.
     keys(&mut h, "next");
     assert!(text(&h, b).ends_with(&format!("{rule}\n\nnext")));
-    assert!(log_lines(&h).contains(&"Send failed: Connection refused".to_string()));
+    assert!(log_lines(&mut h).contains(&"Send failed: Connection refused".to_string()));
 }
 
 // ------------------------------------------------------------------ the indicator
@@ -434,7 +432,7 @@ fn a_status_that_doesnt_read_never_finishes_it() {
     h.advance(2 * SECOND);
     let row = indicator_row(&mut h).unwrap();
     assert!(row.ends_with("[⣇]"), "{row}");
-    let trouble: Vec<String> = log_lines(&h)
+    let trouble: Vec<String> = log_lines(&mut h)
         .into_iter()
         .filter(|l| l.contains("metadata.json"))
         .collect();
@@ -534,7 +532,7 @@ fn an_archived_session_says_so_once_and_isnt_followed() {
     );
     assert_eq!(t.matches(&said).count(), 1, "{t}");
     assert_eq!(period(&mut h), None, "nothing left to poll");
-    let archived: Vec<String> = log_lines(&h)
+    let archived: Vec<String> = log_lines(&mut h)
         .into_iter()
         .filter(|l| l.contains("archived"))
         .collect();
@@ -658,7 +656,7 @@ fn a_gone_chat_sends_nothing_and_a_session_left_as_its_lock_is_gone() {
     let t = text(&h, b);
     assert_eq!(t.matches("is gone (archived or deleted)").count(), 1, "{t}");
     assert_eq!(period(&mut h), None, "nothing left to poll");
-    let about: Vec<String> = log_lines(&h)
+    let about: Vec<String> = log_lines(&mut h)
         .into_iter()
         .filter(|l| l.starts_with(ID))
         .collect();
@@ -684,7 +682,7 @@ fn trouble_reading_each_file_is_logged_once() {
     for _ in 0..10 {
         h.advance(FAST);
     }
-    let about: Vec<String> = log_lines(&h)
+    let about: Vec<String> = log_lines(&mut h)
         .into_iter()
         .filter(|l| l.starts_with(ID))
         .collect();

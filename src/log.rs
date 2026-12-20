@@ -1,8 +1,4 @@
-//! `*Orchid Log*`: the client's own log, `[HH:MM:SS] what happened`, as the Emacs client's
-//! `orchid-log` wrote it, but kept to its last [`crate::Options::log_lines`] lines (2,000 by
-//! default), where Emacs's grew without end. It's an output buffer: read-only, unmodified, and
-//! not kept over a restart, as Emacs's isn't. You go to it as to any buffer, as in Emacs:
-//! `orchid-log-show` shows a session's events, as Emacs's did.
+//! Recent client diagnostics, exposed on demand by `orchid-client-log`.
 
 use crate::Orchid;
 use die_core::{Ctx, Origin, Result};
@@ -12,15 +8,18 @@ use jiff::Timestamp;
 pub const BUFFER: &str = "*Orchid Log*";
 
 impl Orchid {
-    /// Add a line to `*Orchid Log*`, making the buffer the first time, and drop its oldest lines
-    /// past the limit.
-    pub fn log(&self, ctx: &mut Ctx, what: &str) -> Result {
-        let buf = match ctx.find_buffer(BUFFER) {
-            Some(buf) => buf,
-            None => ctx.output_buffer(BUFFER, "", self.root())?,
-        };
+    /// Keep recent lines even when the log buffer isn't open.
+    pub fn log(&mut self, ctx: &mut Ctx, what: &str) -> Result {
         let time = crate::parse::local_time(Timestamp::now(), self.zone());
-        ctx.append_output(buf, &format!("[{time}] {what}\n"));
+        let entry = format!("[{time}] {what}\n");
+        self.recent_log
+            .extend(entry.split_inclusive('\n').map(String::from));
+        self.recent_log
+            .drain(..self.recent_log.len().saturating_sub(self.options.log_lines));
+        let Some(buf) = ctx.find_buffer(BUFFER) else {
+            return Ok(());
+        };
+        ctx.append_output(buf, &entry);
         let t = ctx.text_mut(buf)?;
         // The line after the last newline is empty, and doesn't count.
         let lines = t.line_count().saturating_sub(1);
@@ -31,6 +30,19 @@ impl Orchid {
         }
         Ok(())
     }
+}
+
+/// Open the diagnostic buffer without changing windows.
+pub fn buffer(ctx: &mut Ctx) -> Result<die_core::BufferId> {
+    ctx.with_ext(|o: &mut Orchid, ctx| {
+        let text: String = o.recent_log.iter().map(String::as_str).collect();
+        ctx.output_buffer(BUFFER, &text, o.root())
+    })?
+}
+
+pub(crate) fn show(ctx: &mut Ctx, _: &die_core::Args) -> Result {
+    let buf = buffer(ctx)?;
+    crate::display_buffer(ctx, buf)
 }
 
 /// [`Orchid::log`], from outside the extension.

@@ -402,7 +402,8 @@ fn marks_run_only_once_yes_is_typed_out_and_failed_ones_stay() {
     );
     assert_eq!(screen[7], row("c", "IDLE", "3 minutes ago"));
     assert_eq!(screen[8], "", "the deleted session's gone");
-    let log = h.find_buffer(log::BUFFER).unwrap();
+    assert!(h.find_buffer(log::BUFFER).is_none());
+    let log = log::buffer(&mut h).unwrap();
     let logged = h.text(log).unwrap().rope().to_string();
     assert!(
         logged.contains("stop s-b failed: no worker is running"),

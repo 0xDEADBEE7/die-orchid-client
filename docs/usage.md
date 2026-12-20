@@ -50,7 +50,7 @@ It starts in normal state at the end, in the directory you opened it from (the b
 - `M-x orchid-session-browser-show` is `orchid`'s other name, as in Emacs, and `M-x orchid-collapsible-toggle-at-point` is `TAB` on a section, doing nothing elsewhere.
 - `M-x orchid-new-session` asks `Agent: ` among the agents `orchid agent` says are valid, and starts in the buffer's directory. A prompt you open while orchid answers stays yours, and `Agent: ` comes when it closes, as Emacs's never took one from you.
 - `M-x orchid-log-show` asks `Session ID: ` (or takes it after the name) and shows ` *orchid-log:<id>*`, beside, as `display-buffer` does: the session's `events.jsonl` as its chat has read it, the last 5 MB at first, then each line as the chat reads it, as Emacs's monitor kept it. It goes with the chat. With no chat following the session, it's Emacs's `Not monitoring session <id>`.
-- `*Orchid Log*`, the client's own log, keeps its last 2,000 lines and isn't kept over a restart. You go to it as to any buffer, as in Emacs.
+- `M-x orchid-client-log` opens `*Orchid Log*` on demand with the last 2,000 client diagnostics. It updates while open and isn't kept over a restart.
 
 ## Timers and processes
 

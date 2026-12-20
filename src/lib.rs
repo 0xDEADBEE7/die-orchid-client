@@ -209,6 +209,7 @@ pub struct Orchid {
     pub options: Options,
     /// The poll every orchid buffer shares.
     pub poll: poll::Poller,
+    recent_log: std::collections::VecDeque<String>,
     runner: Arc<dyn Runner>,
     zone: OnceCell<TimeZone>,
     root: OnceCell<PathBuf>,
@@ -231,6 +232,7 @@ impl Orchid {
         Orchid {
             options,
             poll: poll::Poller::default(),
+            recent_log: Default::default(),
             runner: Arc::new(ProcessRunner::default()),
             zone: OnceCell::new(),
             root: OnceCell::new(),
@@ -762,6 +764,11 @@ impl Extension for Orchid {
             "orchid-check-cli",
             "Say whether orchid is on the PATH, and its version.",
             check_cli,
+        );
+        reg.command(
+            "orchid-client-log",
+            "Show recent client diagnostics.",
+            log::show,
         );
         reg.command(
             "orchid-log-show",
