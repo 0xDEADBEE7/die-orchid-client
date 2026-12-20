@@ -394,6 +394,37 @@ fn hover_uses_session_label_and_latest_tool_or_child() {
 }
 
 #[test]
+fn hover_keeps_status_aligned_across_tab_refresh_and_resize() {
+    let root = TempRoot::new("hover-tabs");
+    let (mut h, b, _) = hovered(&root, &["old"]);
+    let original = text(&h, b);
+    let refresh = |h: &mut Harness, id: &str, cmd: &str| {
+        let call = fixtures::tool_call(id, id, "bash", json!({"cmd": cmd}));
+        fixtures::append(root.path(), "alpha", &[call]);
+        h.advance(SLOW);
+        h.run_until_idle();
+    };
+    let row = |h: &mut Harness| {
+        let screen = h.screen();
+        let line = screen.lines().find(|s| s.contains("[bash]")).unwrap();
+        let (prefix, _) = line.split_once("[~42k][").unwrap();
+        (parse::width(line), prefix.to_owned())
+    };
+    refresh(&mut h, "a", "echo hello");
+    let wide = row(&mut h);
+    assert_eq!(wide.0, 80);
+    refresh(&mut h, "b", "echo\thello");
+    assert_eq!(row(&mut h), wide);
+    h.set_window_size(44, 40);
+    let narrow = row(&mut h);
+    assert_eq!(narrow.0, 44);
+    assert!(narrow.1.contains("[bash][echo hello]"));
+    refresh(&mut h, "c", "echo hello");
+    assert_eq!(row(&mut h), narrow);
+    assert_eq!(text(&h, b), original);
+}
+
+#[test]
 fn hover_refresh_uses_transcript_tool_labels_and_path_suffixes() {
     let root = TempRoot::new("hover-calls");
     let (mut h, b, _) = hovered(&root, &["old"]);

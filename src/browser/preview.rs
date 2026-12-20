@@ -151,7 +151,7 @@ impl Preview {
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty());
-        let label = label.unwrap_or(&tail.workspace).replace(['\n', '\t'], " ");
+        let label = single_line(label.unwrap_or(&tail.workspace));
         let room = width.checked_sub(parse::width(status) + 6)?;
         let Some(entry) = tail.lines.last() else {
             let name = parse::truncate_width(&label, room.min(13), "");
@@ -201,12 +201,21 @@ fn latest_tool(run: &[store::Event]) -> (&'static str, parse::Excerpt) {
         store::EventKind::ToolCall { calls } => calls.last(),
         _ => None,
     });
-    call.map(parse::call_parts)
-        .unwrap_or_else(|| ("rslt", parse::Excerpt::Text(String::new())))
+    use parse::Excerpt::{Path, Text};
+    let Some(call) = call else {
+        return ("rslt", Text(String::new()));
+    };
+    let (kind, excerpt) = parse::call_parts(call);
+    let excerpt = match excerpt {
+        Text(text) => Text(single_line(&text)),
+        Path(path) => Path(single_line(&path)),
+    };
+    (kind, excerpt)
 }
 
-fn excerpt(text: &str) -> String {
-    parse::truncate_width(&text.replace(['\n', '\t'], " "), parse::WIDTH, "")
+// Virtual text displays tabs and newlines as one space, unlike transcript text.
+fn single_line(text: &str) -> String {
+    text.replace(['\n', '\t'], " ")
 }
 
 fn recent(path: &Path, bytes: u64, zone: &TimeZone) -> Vec<Entry> {
@@ -245,7 +254,8 @@ fn recent(path: &Path, bytes: u64, zone: &TimeZone) -> Vec<Entry> {
                 store::EventKind::Failure { message } => ("fail", message.as_str()),
                 _ => ("event", line.text.as_str()),
             };
-            let excerpt = parse::Excerpt::Text(excerpt(text));
+            let text = parse::truncate_width(&single_line(text), parse::WIDTH, "");
+            let excerpt = parse::Excerpt::Text(text);
             Entry {
                 line,
                 kind,
