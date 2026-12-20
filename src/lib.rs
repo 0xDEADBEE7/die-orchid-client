@@ -125,6 +125,7 @@ pub mod face {
     pub const BROWSER_IDLE: &str = "orchid-session-browser-idle";
     /// The brackets and glyph of an active spinner.
     pub const RUNNING_SPINNER: &str = "orchid-running-spinner";
+    pub(crate) const RELATION_PREVIEW: &str = "orchid-relation-preview";
 }
 
 /// Faces Orchid declares with inherited colors: name, parent, and optional bold override.
@@ -740,11 +741,9 @@ impl Extension for Orchid {
             let style = bold.map_or_else(Style::new, |b| Style::new().bold_is(b));
             reg.face(name, Some(parent), style);
         }
-        reg.face(
-            face::RUNNING_SPINNER,
-            Some("default"),
-            Style::new().fg(Rgb::hex("#ffffff")),
-        );
+        let white = Style::new().fg(Rgb::hex("#ffffff"));
+        reg.face(face::RUNNING_SPINNER, Some("default"), white);
+        reg.face(face::RELATION_PREVIEW, Some("default"), white);
         reg.command("orchid", "Open the orchid session browser.", |ctx, _| {
             browser::show(ctx)
         });
