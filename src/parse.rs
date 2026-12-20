@@ -32,7 +32,7 @@ pub mod face {
     pub const STUB: &str = "orchid-collapsible-stub";
     /// Your own messages' stubs (`orchid-collapsible-user-stub-face`).
     pub const USER_STUB: &str = "orchid-collapsible-user-stub";
-    /// A failure's stub, which Emacs showed as raw text.
+    /// Intentional stops and failures.
     pub const FAILURE_STUB: &str = "orchid-collapsible-failure-stub";
     /// `Assistant: ` before a reply's text (`orchid-chat-assistant-face`).
     pub const ASSISTANT: &str = "orchid-chat-assistant";
@@ -381,6 +381,14 @@ fn is_empty_result(content: &Value) -> bool {
     }
 }
 
+// Orchid also emits terminations for token limits and hook failures.
+pub(crate) fn termination_kind(reason: &str) -> &'static str {
+    match reason.trim() {
+        "cancelled by user" | "interrupted by user" => "stop",
+        _ => "fail",
+    }
+}
+
 /// How an event shows: its stubs, in `zone`'s time. `restoring` shows your own messages, which
 /// a live chat drew when you sent them.
 pub fn shown(event: &Event, restoring: bool, zone: &TimeZone) -> Shown {
@@ -430,9 +438,11 @@ pub(crate) fn shown_at(event: &Event, restoring: bool, zone: &TimeZone, indent: 
             let rule = "─".repeat(PREVIEW_WIDTH - 2);
             one(format!("[rslt] [{rule}]"), face::STUB, is_file_map(content))
         }
-        EventKind::Termination { reason } => {
-            one(format!("[term] [{}]", preview(reason)), face::STUB, false)
-        }
+        EventKind::Termination { reason } => one(
+            format!("[{}] [{}]", termination_kind(reason), preview(reason)),
+            face::FAILURE_STUB,
+            false,
+        ),
         EventKind::Failure { message } => one(
             format!("[fail] [{}]", preview(message)),
             face::FAILURE_STUB,
@@ -1070,11 +1080,10 @@ mod tests {
         assert_eq!(s[0].face, face::FAILURE_STUB);
         assert_eq!(flat(&detail(&f, 0)), "  Message: connection refused");
         let t = event(r#"{"type":"termination","reason":"cancelled by user"}"#);
-        assert!(
-            sections(&t, false)[0]
-                .stub
-                .starts_with("[term]    [cancelled by user")
-        );
+        let stop = sections(&t, false);
+        assert!(stop[0].stub.starts_with("[stop]    [cancelled by user"));
+        assert_eq!(stop[0].face, face::FAILURE_STUB);
+        assert_eq!(termination_kind("blocked by hook"), "fail");
         assert_eq!(flat(&detail(&t, 0)), "  Reason: cancelled by user");
     }
 

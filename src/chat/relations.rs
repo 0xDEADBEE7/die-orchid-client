@@ -202,7 +202,7 @@ impl Live {
             && t.line_start(t.line_of(at)) == at
             && let Some(hint) = r.preview.hint(width)
         {
-            r.hint = Some(t.decorate(at..start, Deco::Virtual(hint.into()))?);
+            r.hint = Some(t.decorate(at..start, Deco::Virtual(hint))?);
         }
         Ok(())
     }

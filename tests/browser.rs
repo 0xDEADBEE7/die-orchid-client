@@ -526,9 +526,26 @@ fn preview_follows_the_selected_session_without_opening_a_chat() {
     h.advance(FAST);
     h.run_until_idle();
     assert!(lines(&mut h)[15].ends_with("[⣿]"));
+    append(
+        root.path(),
+        "b",
+        &[
+            die_orchid_client::fixtures::termination("e5", "cancelled by user"),
+            die_orchid_client::fixtures::termination("e6", "token cap reached"),
+            die_orchid_client::fixtures::failure("e7", "connection refused"),
+        ],
+    );
+    h.advance(SLOW);
+    h.run_until_idle();
+    let error = h.face_style("error").unwrap().fg.unwrap();
+    let scene = h.scene();
+    for (row, tag) in [(11, "[stop]"), (12, "[fail]"), (13, "[fail]")] {
+        assert!(scene.row_text(row).starts_with(tag));
+        assert_eq!(scene.row(row)[0].fg, error);
+    }
     keys(&mut h, "k");
     h.run_until_idle();
-    assert!(!h.screen().contains("live answer"));
+    assert!(!h.screen().contains("connection refused"));
     assert_eq!(h.focused_buffer(), Some(buf));
     assert_eq!(fake.calls().len(), 1);
 }

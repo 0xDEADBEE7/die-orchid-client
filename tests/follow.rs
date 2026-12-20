@@ -402,6 +402,40 @@ fn hover_uses_session_label_and_latest_tool_or_child() {
 }
 
 #[test]
+fn hover_marks_only_stop_and_failure_stubs_as_errors() {
+    let root = TempRoot::new("hover-errors");
+    let (mut h, b, _) = hovered(&root, &["old"]);
+    for (event, tag) in [
+        (fixtures::termination("a", "cancelled by user"), "[stop]"),
+        (fixtures::termination("d", "interrupted by user"), "[stop]"),
+        (fixtures::termination("b", "token cap reached"), "[fail]"),
+        (fixtures::failure("c", "connection refused"), "[fail]"),
+    ] {
+        fixtures::append(root.path(), "alpha", &[event]);
+        h.advance(SLOW);
+        h.run_until_idle();
+        let screen = h.screen();
+        let (row, col) = screen
+            .lines()
+            .enumerate()
+            .find_map(|(i, line)| line.find(tag).map(|col| (i, col)))
+            .unwrap();
+        let error = h.face_style("error").unwrap().fg.unwrap();
+        assert_eq!(h.scene().row(row)[col].fg, error);
+        assert!(h.text(b).unwrap().decorations().any(|(_, d)| {
+            let Deco::Virtual(hint) = &d.deco else {
+                return false;
+            };
+            hint.faces.iter().any(|(span, face)| {
+                *face == parse::face::FAILURE_STUB
+                    && hint.text[span.clone()].starts_with(tag)
+                    && hint.text[span.end..].starts_with("    [~42k]")
+            })
+        }));
+    }
+}
+
+#[test]
 fn hover_keeps_status_aligned_across_tab_refresh_and_resize() {
     let root = TempRoot::new("hover-tabs");
     let (mut h, b, _) = hovered(&root, &["old"]);

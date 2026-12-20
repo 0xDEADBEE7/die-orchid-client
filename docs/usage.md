@@ -25,7 +25,7 @@ The browser requires an Orchid CLI with indexed `list` and `labels`. It loads th
 A chat, `*orchid-chat-<agent>-<wsdir>-<id5>*`, opens in this window from the browser's `RET` or `M-x orchid-open-session`, laid out as the Emacs client's:
 
 - `Workspace:` and `Agent:`, and a separator labelled with the workspace;
-- the session's last 250 events, oldest first, each a collapsed 80-column stub with its tokens and local time (`[user]`, `[agnt]`, `[bash]`, `[read]`, `[edit]`, `[rslt]`, and `[fail]` and `[term]`, which Emacs showed as raw JSON), with a separator before each of your messages;
+- the session's last 250 events, oldest first, each a collapsed 80-column stub with its tokens and local time (`[user]`, `[agnt]`, `[bash]`, `[read]`, `[edit]`, `[rslt]`, `[stop]` for user interrupts and `[fail]` for unexpected stops, both shown in red), with a separator before each of your messages;
 - `[session restored]` with the session's cumulative input;
 - your input under the last separator.
 

@@ -142,7 +142,7 @@ impl Preview {
         Ok(())
     }
 
-    pub(crate) fn hint(&self, width: usize) -> Option<String> {
+    pub(crate) fn hint(&self, width: usize) -> Option<die_core::Styled> {
         let tail = self.tail.as_ref()?;
         let status = indicator::line(self.frame, !tail.running, tail.tokens);
         let status = status.trim_start();
@@ -160,7 +160,7 @@ impl Preview {
         let Some(entry) = tail.lines.last() else {
             let name = label_field(room);
             let gap = width - parse::width(status) - parse::width(&name) - 2;
-            return Some(format!("[{name}]{:gap$}{status}", ""));
+            return Some(format!("[{name}]{:gap$}{status}", "").into());
         };
         // Two bracket pairs and the second four-space gap.
         let fields = room.checked_sub(8)?;
@@ -170,10 +170,14 @@ impl Preview {
         let cols = left - parse::width(&name);
         let text = entry.excerpt.fit(cols);
         let pad = cols - parse::width(&text);
-        Some(format!(
-            "[{name}]    [{kind}][{text}{:pad$}]    {status}",
-            ""
-        ))
+        let prefix = format!("[{name}]    ");
+        let stub = format!("[{kind}][{text}{:pad$}]", "");
+        let mut hint = die_core::Styled::from(format!("{prefix}{stub}    {status}"));
+        if matches!(entry.kind, "stop" | "fail") {
+            hint.faces
+                .push((prefix.len()..prefix.len() + stub.len(), face::FAILURE_STUB));
+        }
+        Some(hint)
     }
 
     pub fn append(&self, lines: &mut Vec<Line>, width: usize) {
@@ -254,7 +258,9 @@ fn recent(path: &Path, bytes: u64, zone: &TimeZone) -> Vec<Entry> {
                     }
                 }
                 store::EventKind::Message { content, .. } => ("agnt", content.as_str()),
-                store::EventKind::Termination { reason } => ("term", reason.as_str()),
+                store::EventKind::Termination { reason } => {
+                    (parse::termination_kind(reason), reason.as_str())
+                }
                 store::EventKind::Failure { message } => ("fail", message.as_str()),
                 _ => ("event", line.text.as_str()),
             };

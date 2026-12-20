@@ -133,7 +133,7 @@ pub const FACES: &[(&str, &str, Option<bool>)] = &[
     (face::HEADER_AGENT, "default", Some(true)),
     (face::STUB, "shadow", None),
     (face::USER_STUB, "default", None),
-    (face::FAILURE_STUB, "warning", None),
+    (face::FAILURE_STUB, "error", None),
     (face::DIFF_REMOVED, "warning", None),
     (face::DIFF_ADDED, "success", Some(false)),
     (face::DIFF_CONTEXT, "shadow", None),
