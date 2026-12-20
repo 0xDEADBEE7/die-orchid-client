@@ -448,24 +448,38 @@ pub(crate) fn shown_at(event: &Event, restoring: bool, zone: &TimeZone, indent: 
     }
 }
 
-/// A tool call's stub, before its columns: `[bash] [cmd]`, `[read] [path]` or `[read] [N files]`,
-/// `[edit] [path]`, and `[tool] [name]` for a tool orchid doesn't have.
-fn call_stub(call: &ToolCall) -> String {
-    match call.tool() {
-        Tool::Bash { cmd } => format!("[bash] [{}]", preview(&cmd.unwrap_or_default())),
-        Tool::Read { paths } => match paths.as_slice() {
-            [one] => format!("[read] [{}]", truncate_path_left(one, PREVIEW_WIDTH - 2)),
-            [] => "[read] []".into(),
-            many => format!("[read] [{} files]", many.len()),
-        },
-        Tool::Edit { path, .. } => {
-            format!(
-                "[edit] [{}]",
-                truncate_path_left(&path.unwrap_or_default(), PREVIEW_WIDTH - 2)
-            )
+#[derive(Clone, PartialEq)]
+pub(crate) enum Excerpt {
+    Text(String),
+    Path(String),
+}
+
+impl Excerpt {
+    pub(crate) fn fit(&self, cols: usize) -> String {
+        match self {
+            Self::Text(text) => truncate_width(text, cols, ""),
+            Self::Path(path) => truncate_path_left(path, cols),
         }
-        Tool::Other => format!("[tool] [{}]", call.name),
     }
+}
+
+pub(crate) fn call_parts(call: &ToolCall) -> (&'static str, Excerpt) {
+    use Excerpt::{Path, Text};
+    match call.tool() {
+        Tool::Bash { cmd } => ("bash", Text(cmd.unwrap_or_default().replace('\n', " "))),
+        Tool::Read { paths } => match paths.as_slice() {
+            [one] => ("read", Path(one.clone())),
+            [] => ("read", Text(String::new())),
+            many => ("read", Text(format!("{} files", many.len()))),
+        },
+        Tool::Edit { path, .. } => ("edit", Path(path.unwrap_or_default())),
+        Tool::Other => ("tool", Text(call.name.clone())),
+    }
+}
+
+fn call_stub(call: &ToolCall) -> String {
+    let (kind, excerpt) = call_parts(call);
+    format!("[{kind}] [{}]", excerpt.fit(PREVIEW_WIDTH - 2))
 }
 
 /// A result that's a map of files to their text or `{"error"}`, as `fs_read`'s is: not one of the

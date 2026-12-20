@@ -38,8 +38,8 @@ pub(crate) struct Tail {
 #[derive(Clone, PartialEq)]
 struct Entry {
     line: Line,
-    kind: String,
-    excerpt: String,
+    kind: &'static str,
+    excerpt: parse::Excerpt,
 }
 
 impl Preview {
@@ -160,11 +160,11 @@ impl Preview {
         };
         // Two bracket pairs and the second four-space gap.
         let fields = room.checked_sub(8)?;
-        let kind = parse::truncate_width(&entry.kind, fields.checked_sub(2)?, "");
+        let kind = parse::truncate_width(entry.kind, fields.checked_sub(2)?, "");
         let left = fields - parse::width(&kind);
         let name = parse::truncate_width(&label, left.saturating_sub(4).clamp(1, 13), "");
         let cols = left - parse::width(&name);
-        let text = parse::truncate_width(&entry.excerpt, cols, "");
+        let text = entry.excerpt.fit(cols);
         let pad = cols - parse::width(&text);
         Some(format!(
             "[{name}]    [{kind}][{text}{:pad$}]    {status}",
@@ -196,22 +196,13 @@ impl Preview {
     }
 }
 
-fn latest_tool(run: &[store::Event]) -> (String, String) {
+fn latest_tool(run: &[store::Event]) -> (&'static str, parse::Excerpt) {
     let call = run.iter().rev().find_map(|event| match &event.kind {
         store::EventKind::ToolCall { calls } => calls.last(),
         _ => None,
     });
-    let Some(call) = call else {
-        return ("rslt".into(), String::new());
-    };
-    let text = match call.tool() {
-        store::Tool::Bash { cmd } => cmd.unwrap_or_default(),
-        store::Tool::Read { paths } if paths.len() == 1 => paths[0].clone(),
-        store::Tool::Read { paths } => format!("{} files", paths.len()),
-        store::Tool::Edit { path, .. } => path.unwrap_or_default(),
-        store::Tool::Other => String::new(),
-    };
-    (call.name.clone(), excerpt(&text))
+    call.map(parse::call_parts)
+        .unwrap_or_else(|| ("rslt", parse::Excerpt::Text(String::new())))
 }
 
 fn excerpt(text: &str) -> String {
@@ -254,10 +245,10 @@ fn recent(path: &Path, bytes: u64, zone: &TimeZone) -> Vec<Entry> {
                 store::EventKind::Failure { message } => ("fail", message.as_str()),
                 _ => ("event", line.text.as_str()),
             };
-            let excerpt = excerpt(text);
+            let excerpt = parse::Excerpt::Text(excerpt(text));
             Entry {
                 line,
-                kind: kind.into(),
+                kind,
                 excerpt,
             }
         })

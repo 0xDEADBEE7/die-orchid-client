@@ -394,6 +394,45 @@ fn hover_uses_session_label_and_latest_tool_or_child() {
 }
 
 #[test]
+fn hover_refresh_uses_transcript_tool_labels_and_path_suffixes() {
+    let root = TempRoot::new("hover-calls");
+    let (mut h, b, _) = hovered(&root, &["old"]);
+    let original = text(&h, b);
+    let path = format!("/project/{}/src/file.rs", "directory/".repeat(10));
+    let cases = [
+        ("fs_read", json!({"paths": ["a", "b"]}), "[read][2 files"),
+        (
+            "fs_edit",
+            json!({"path": "src/file.rs"}),
+            "[edit][src/file.rs",
+        ),
+        ("custom", json!({}), "[tool][custom"),
+        ("fs_read", json!({"path": path}), "[read][…"),
+        ("fs_edit", json!({"path": path}), "[edit][…"),
+    ];
+    for (i, (tool, args, expected)) in cases.into_iter().enumerate() {
+        let id = format!("call-{i}");
+        let call = fixtures::tool_call(&id, &id, tool, args);
+        fixtures::append(root.path(), "alpha", &[call]);
+        h.advance(SLOW);
+        h.run_until_idle();
+        let screen = h.screen();
+        let row = screen.lines().find(|s| s.starts_with("[orchids]")).unwrap();
+        assert!(row.contains(expected), "{row}");
+        assert_eq!(parse::width(row), 80);
+        if expected.ends_with('…') {
+            assert!(row.contains("/src/file.rs]    [~42k]"), "{row}");
+        }
+    }
+    h.set_window_size(40, 40);
+    let screen = h.screen();
+    let row = screen.lines().find(|s| s.contains("[edit]")).unwrap();
+    assert_eq!(parse::width(row), 40);
+    assert!(row.contains("[edit][…le.rs]    [~42k]"), "{row}");
+    assert_eq!(text(&h, b), original);
+}
+
+#[test]
 fn resizing_cached_hover_does_not_move_parent_rows() {
     let root = TempRoot::new("resize-links");
     let (mut h, b, w) = hovered(
