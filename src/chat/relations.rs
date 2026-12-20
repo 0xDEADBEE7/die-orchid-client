@@ -49,6 +49,7 @@ pub(super) struct Relations {
     pub links: Links,
     hook: Option<Sub>,
     preview: Preview,
+    timer: Option<Sub>,
     hint: Option<die_core::DecorationId>,
 }
 
@@ -150,6 +151,11 @@ impl Live {
             self.relations.preview = Preview::default();
             self.draw_preview(ctx)?;
             self.relations.preview.id = id.clone();
+            self.relations.timer = (!id.is_empty()).then(|| {
+                ctx.every(std::time::Duration::from_millis(300), move |ctx| {
+                    on_chat(ctx, buf, |chat, ctx| chat.hover(ctx, true))
+                })
+            });
         } else if !refresh {
             return Ok(());
         }
@@ -174,6 +180,7 @@ impl Live {
     }
 
     pub(super) fn clear_links(&mut self, ctx: &mut Ctx) -> Result {
+        self.relations.timer = None;
         self.relations.preview = Preview::default();
         self.draw_preview(ctx)?;
         self.refresh_links(ctx, Links::default())?;

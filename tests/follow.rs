@@ -328,6 +328,58 @@ fn hovered(root: &TempRoot, entries: &[&str]) -> (Harness, BufferId, WindowId) {
 }
 
 #[test]
+fn hover_refreshes_every_300ms_without_speeding_up_idle_chat() {
+    let root = TempRoot::new("hover-clock");
+    let (mut h, b, w) = hovered(&root, &["first"]);
+    let original = text(&h, b);
+    let at = cursor(&h, b, w);
+    let start = h.now();
+    let next = fixtures::message("next", "assistant", "new answer");
+    fixtures::append(root.path(), "alpha", &[next]);
+    for _ in 0..20 {
+        h.advance(Duration::from_millis(100));
+        if h.screen().contains("new answer") {
+            break;
+        }
+    }
+    assert!(h.screen().contains("new answer"));
+    assert_eq!(h.now() - start, Duration::from_millis(300));
+    for _ in 0..7 {
+        let before = h.screen();
+        h.advance(Duration::from_millis(299));
+        assert_eq!(h.screen(), before);
+        h.advance(Duration::from_millis(1));
+        assert_ne!(h.screen(), before);
+    }
+    assert_eq!(period(&mut h), Some(SLOW));
+    assert_eq!(text(&h, b), original);
+    assert_eq!(cursor(&h, b, w), at);
+    keys(&mut h, "l");
+    assert!(!h.screen().contains("new answer"));
+    assert_eq!(h.next_timer(), Some(start + SLOW * 2));
+}
+
+#[test]
+fn hover_clock_stops_on_focus_loss_and_close() {
+    let root = TempRoot::new("hover-close");
+    let (mut h, b, w) = hovered(&root, &["hover text"]);
+    let start = h.now();
+    let other = h.split_window(w, Side::Below).unwrap();
+    h.focus(other);
+    h.open_text("elsewhere", "").unwrap();
+    h.advance(Duration::from_millis(300));
+    assert!(!h.screen().contains("hover text"));
+    assert_eq!(h.next_timer(), Some(start + SLOW));
+    h.focus(w);
+    keys(&mut h, "0");
+    assert!(h.screen().contains("hover text"));
+    assert_eq!(h.next_timer(), Some(h.now() + Duration::from_millis(300)));
+    assert!(h.kill(b));
+    h.run_until_idle();
+    assert_eq!(h.next_timer(), None);
+}
+
+#[test]
 fn hover_shows_only_latest_stub_and_live_child_status() {
     let root = TempRoot::new("recent-links");
     let (mut h, b, _) = hovered(

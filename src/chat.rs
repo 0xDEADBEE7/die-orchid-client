@@ -580,7 +580,7 @@ impl Live {
         };
         self.read_events(ctx)?;
         self.sync_links(ctx)?;
-        self.hover(ctx, true)?;
+        self.hover(ctx, false)?;
         let idle = status.is_some_and(|s| !s.is_running());
         if idle && self.sending == 0 && self.indicator.is_some() {
             self.finish(ctx)?;
