@@ -88,7 +88,7 @@ pub fn truncate_width(s: &str, cols: usize, ellipsis: &str) -> String {
 }
 
 /// `s` with spaces after it to `cols` columns.
-fn pad(s: &str, cols: usize) -> String {
+pub(crate) fn pad(s: &str, cols: usize) -> String {
     format!("{s}{}", " ".repeat(cols.saturating_sub(width(s))))
 }
 

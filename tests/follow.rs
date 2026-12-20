@@ -336,7 +336,10 @@ fn hover_shows_only_latest_stub_and_live_child_status() {
     );
     let screen = h.screen();
     let row = screen.lines().find(|s| s.contains("third update")).unwrap();
-    assert!(row.starts_with("[orchids]    [agnt][third update"), "{row}");
+    assert!(
+        row.starts_with("[orchids      ]    [agnt][third update"),
+        "{row}"
+    );
     assert!(row.contains("]    [~42k]["), "{row}");
     assert_eq!(parse::width(row), 80);
     assert!(!screen.contains("first update") && !screen.contains("second update"));
@@ -379,6 +382,11 @@ fn hover_uses_session_label_and_latest_tool_or_child() {
         row,
         format!("[session label]    [bash][{}]    [~4k][⣿]", &cmd[..41])
     );
+    child.label = Some("hello".into());
+    child.write(root.path());
+    h.advance(SLOW);
+    h.run_until_idle();
+    assert!(h.screen().contains("[hello        ]    [bash]"));
     child.label = Some("界界界界界界界".into());
     child.write(root.path());
     fixtures::append(root.path(), "alpha", &[child_notice("n", "child update")]);
@@ -386,7 +394,7 @@ fn hover_uses_session_label_and_latest_tool_or_child() {
     h.run_until_idle();
     let screen = h.screen();
     assert!(
-        screen.contains("[界界界界界界]    [chld][child update"),
+        screen.contains("[界界界界界界 ]    [chld][child update"),
         "{screen}"
     );
     assert!(!screen.contains("subagent"));
@@ -418,7 +426,7 @@ fn hover_keeps_status_aligned_across_tab_refresh_and_resize() {
     h.set_window_size(44, 40);
     let narrow = row(&mut h);
     assert_eq!(narrow.0, 44);
-    assert!(narrow.1.contains("[bash][echo hello]"));
+    assert!(narrow.1.contains("[bash][echo]"));
     refresh(&mut h, "c", "echo hello");
     assert_eq!(row(&mut h), narrow);
     assert_eq!(text(&h, b), original);
@@ -448,7 +456,10 @@ fn hover_refresh_uses_transcript_tool_labels_and_path_suffixes() {
         h.advance(SLOW);
         h.run_until_idle();
         let screen = h.screen();
-        let row = screen.lines().find(|s| s.starts_with("[orchids]")).unwrap();
+        let row = screen
+            .lines()
+            .find(|s| s.starts_with("[orchids      ]"))
+            .unwrap();
         assert!(row.contains(expected), "{row}");
         assert_eq!(parse::width(row), 80);
         if expected.ends_with('…') {
@@ -459,7 +470,7 @@ fn hover_refresh_uses_transcript_tool_labels_and_path_suffixes() {
     let screen = h.screen();
     let row = screen.lines().find(|s| s.contains("[edit]")).unwrap();
     assert_eq!(parse::width(row), 40);
-    assert!(row.contains("[edit][…le.rs]    [~42k]"), "{row}");
+    assert!(row.contains("[edit][….rs]    [~42k]"), "{row}");
     assert_eq!(text(&h, b), original);
 }
 

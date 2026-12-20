@@ -152,9 +152,13 @@ impl Preview {
             .map(str::trim)
             .filter(|s| !s.is_empty());
         let label = single_line(label.unwrap_or(&tail.workspace));
+        let label_field = |available: usize| {
+            let cols = available.min(13);
+            parse::pad(&parse::truncate_width(&label, cols, ""), cols)
+        };
         let room = width.checked_sub(parse::width(status) + 6)?;
         let Some(entry) = tail.lines.last() else {
-            let name = parse::truncate_width(&label, room.min(13), "");
+            let name = label_field(room);
             let gap = width - parse::width(status) - parse::width(&name) - 2;
             return Some(format!("[{name}]{:gap$}{status}", ""));
         };
@@ -162,7 +166,7 @@ impl Preview {
         let fields = room.checked_sub(8)?;
         let kind = parse::truncate_width(entry.kind, fields.checked_sub(2)?, "");
         let left = fields - parse::width(&kind);
-        let name = parse::truncate_width(&label, left.saturating_sub(4).clamp(1, 13), "");
+        let name = label_field(left.saturating_sub(4).max(1));
         let cols = left - parse::width(&name);
         let text = entry.excerpt.fit(cols);
         let pad = cols - parse::width(&text);
