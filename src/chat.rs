@@ -694,6 +694,7 @@ impl Live {
         self.gone = true;
         self.polling = None;
         self.indicator = None;
+        self.dismiss_preview(ctx)?;
         self.system(
             ctx,
             &format!(

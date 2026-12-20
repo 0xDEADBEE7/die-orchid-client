@@ -144,15 +144,14 @@ impl Live {
     }
 
     pub(super) fn hover(&mut self, ctx: &mut Ctx, refresh: bool) -> Result {
-        if self.relations.links.is_empty() && self.relations.preview.id.is_empty() {
+        if self.gone || (self.relations.links.is_empty() && self.relations.preview.id.is_empty()) {
             return Ok(());
         }
         let buf = self.buf;
         let window = ctx.focused().filter(|_| ctx.focused_buffer() == Some(buf));
         let id = self.relative(ctx, window).unwrap_or_default();
         if self.relations.preview.id != id {
-            self.relations.preview = Preview::default();
-            self.draw_preview(ctx)?;
+            self.dismiss_preview(ctx)?;
             self.relations.preview.id = id.clone();
             self.relations.timer = (!id.is_empty()).then(|| {
                 ctx.every(PREVIEW_POLL, move |ctx| {
@@ -190,17 +189,22 @@ impl Live {
     }
 
     fn animate_preview(&mut self, ctx: &mut Ctx) -> Result {
-        if ctx.focused_buffer() != Some(self.buf) {
-            return self.hover(ctx, false);
+        self.hover(ctx, false)?;
+        if !self.relations.preview.running() {
+            return Ok(());
         }
         self.relations.preview.advance_frame();
         self.draw_preview(ctx)
     }
 
-    pub(super) fn clear_links(&mut self, ctx: &mut Ctx) -> Result {
+    pub(super) fn dismiss_preview(&mut self, ctx: &mut Ctx) -> Result {
         self.relations.timer = None;
         self.relations.preview = Preview::default();
-        self.draw_preview(ctx)?;
+        self.draw_preview(ctx)
+    }
+
+    pub(super) fn clear_links(&mut self, ctx: &mut Ctx) -> Result {
+        self.dismiss_preview(ctx)?;
         self.refresh_links(ctx, Links::default())?;
         self.relations.at = Mark::default();
         Ok(())

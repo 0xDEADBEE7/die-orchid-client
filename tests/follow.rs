@@ -408,6 +408,67 @@ fn parent_polls_do_not_refresh_the_hovered_session() {
 }
 
 #[test]
+fn archived_parent_dismisses_hover_and_cannot_restart_it() {
+    let root = TempRoot::new("hover-archive");
+    let (mut h, _, _) = hovered(&root, &["active child"]);
+    assert!(h.screen().contains("active child"));
+    std::fs::rename(
+        store::session_dir(root.path(), ID),
+        root.path().join("archived"),
+    )
+    .unwrap();
+    h.advance(SLOW);
+    let screen = h.screen();
+    assert!(screen.contains("stopped following it"), "{screen}");
+    assert!(!screen.contains("active child"));
+    assert_eq!(h.next_timer(), None);
+    keys(&mut h, "l0");
+    h.advance(SECOND);
+    assert!(!h.screen().contains("active child"));
+    assert_eq!(h.next_timer(), None);
+}
+
+#[test]
+fn hover_follows_focus_between_splits_of_the_same_chat() {
+    let root = TempRoot::new("hover-split");
+    let (mut h, b, w) = hovered(&root, &["active child"]);
+    let start = h.now();
+    let other = h.split_window(w, Side::Below).unwrap();
+    h.focus(w);
+    h.text_mut(b).unwrap().set_cursor(other, 0);
+    assert!(h.screen().contains("active child"));
+    h.focus(other);
+    h.advance(indicator::TICK);
+    assert!(!h.screen().contains("active child"));
+    assert_eq!(h.next_timer(), Some(start + SLOW));
+}
+
+#[test]
+fn switching_splits_loads_the_new_target_on_the_next_frame() {
+    let root = TempRoot::new("hover-retarget");
+    let (mut h, b, w) = hovered(&root, &["active child"]);
+    Meta::new("bravo").write(root.path());
+    let message = fixtures::message("b", "assistant", "other child");
+    fixtures::append(root.path(), "bravo", &[message]);
+    let mut m: serde_json::Value = serde_json::from_str(&meta("idle").json()).unwrap();
+    m["children"] = json!({"alpha": {"status": "running"}, "bravo": {"status": "idle"}});
+    std::fs::write(store::metadata_path(root.path(), ID), m.to_string()).unwrap();
+    h.advance(SLOW);
+    let original = text(&h, b);
+    let other = h.split_window(w, Side::Below).unwrap();
+    h.focus(w);
+    let target = original.find("\n: .").unwrap() + 3;
+    h.text_mut(b).unwrap().set_cursor(other, target);
+    assert!(h.screen().contains("active child"));
+    h.focus(other);
+    h.advance(indicator::TICK);
+    assert!(h.screen().contains("other child"));
+    assert!(!h.screen().contains("active child"));
+    assert_eq!(h.next_timer(), Some(h.now() + SECOND));
+    assert_eq!(text(&h, b), original);
+}
+
+#[test]
 fn hover_clock_stops_on_focus_loss_and_close() {
     let root = TempRoot::new("hover-close");
     let (mut h, b, w) = hovered(&root, &["hover text"]);
