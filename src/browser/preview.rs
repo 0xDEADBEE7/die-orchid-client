@@ -133,6 +133,13 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn hint(&self, width: usize) -> Option<String> {
+        let tail = self.tail.as_ref()?;
+        let last = tail.lines.last().map_or("", |line| line.text.as_str());
+        let hint = format!("{}: {last}", tail.workspace);
+        Some(parse::truncate_width(&hint, width, ".."))
+    }
+
     pub fn append(&self, lines: &mut Vec<Line>, width: usize) {
         let Some(t) = &self.tail else { return };
         let end = lines.len() + HEIGHT;

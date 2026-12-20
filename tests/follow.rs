@@ -122,6 +122,72 @@ fn message_ago(id: &str, role: &str, content: &str, ago: Duration) -> String {
 
 // ------------------------------------------------------------------ streaming and typing
 
+fn linked_session(root: &TempRoot, status: &str) {
+    let mut m: serde_json::Value = serde_json::from_str(&meta(status).json()).unwrap();
+    m["children"] = json!({"alpha": {"status": "idle"}});
+    m["subscription"] = json!({"windows": [{"remaining_percent": 94}]});
+    std::fs::write(store::metadata_path(root.path(), ID), m.to_string()).unwrap();
+}
+
+fn check_linked_turn(h: &Harness, b: BufferId, w: WindowId, history: usize) {
+    let t = text(h, b);
+    let row = t.lines().find(|s| s.starts_with('.')).unwrap();
+    assert!(row.ends_with("[~63k][94%][⣿]"), "{row}");
+    assert_eq!(t.matches("[⣿]").count(), history + 1, "{t}");
+    let sep = chat::separator(Some("die"));
+    assert!(t.ends_with(&format!("{row}\n{sep}\n\ndraft")), "{t}");
+    assert_eq!(cursor(h, b, w), t.len());
+}
+
+#[test]
+fn completed_external_turn_keeps_links_above_the_rule() {
+    let root = TempRoot::new("external-links");
+    let mut h = harness(&root, &FakeRunner::new());
+    let (b, w) = opened(
+        &mut h,
+        &root,
+        meta("idle"),
+        &[fixtures::message("old", "assistant", "history")],
+    );
+    keys(&mut h, "idraft");
+    linked_session(&root, "idle");
+    fixtures::append(
+        root.path(),
+        ID,
+        &[
+            fixtures::message("u", "user", "external"),
+            fixtures::message("a", "assistant", "answer"),
+        ],
+    );
+    h.advance(SLOW);
+    check_linked_turn(&h, b, w, 1);
+    assert!(text(&h, b).contains("history"));
+}
+
+#[test]
+fn late_events_stay_above_the_restored_indicator() {
+    let root = TempRoot::new("late-links");
+    let mut h = harness(&root, &FakeRunner::new());
+    let (b, w) = opened(
+        &mut h,
+        &root,
+        meta("idle"),
+        &[fixtures::message("u", "user", "question")],
+    );
+    keys(&mut h, "idraft");
+    linked_session(&root, "idle");
+    fixtures::append(
+        root.path(),
+        ID,
+        &[fixtures::message("a", "assistant", "answer")],
+    );
+    h.advance(SLOW);
+    let t = text(&h, b);
+    assert!(t.find("answer").unwrap() < t.find("[⣿]").unwrap(), "{t}");
+    assert_eq!(input(&h, b), "draft");
+    assert_eq!(cursor(&h, b, w), t.len());
+}
+
 #[test]
 fn hover_follows_the_child_across_status_groups() {
     let root = TempRoot::new("relations");
@@ -147,22 +213,26 @@ fn hover_follows_the_child_across_status_groups() {
     chat::open(&mut h, ID).unwrap();
     let b = h.focused_buffer().unwrap();
     let w = h.focused().unwrap();
-    let at = text(&h, b).find("^ :: .").unwrap();
+    let original = text(&h, b);
+    let at = original.find("^ :: .").unwrap();
     h.text_mut(b).unwrap().set_cursor(w, at);
     assert!(keys(&mut h, "0").is_empty());
     h.run_until_idle();
-    assert!(text(&h, b).contains("preview of parent"));
+    assert!(h.screen().contains("preview of parent"));
+    assert_eq!(text(&h, b), original);
     keys(&mut h, "l");
-    assert!(!text(&h, b).contains("preview of"));
+    assert!(!h.screen().contains("preview of"));
     keys(&mut h, "l");
     h.run_until_idle();
-    assert!(text(&h, b).contains("preview of alpha"));
+    assert!(h.screen().contains("preview of alpha"));
+    assert_eq!(text(&h, b), original);
     write("idle", "idle");
     h.advance(FAST);
     h.run_until_idle();
     let screen = text(&h, b);
     assert_eq!(cursor(&h, b, w), screen.find("^ : ..").unwrap() + 4);
-    assert!(screen.contains("preview of alpha"));
+    assert!(h.screen().contains("preview of alpha"));
+    assert!(!screen.contains("preview of"));
     assert!(keys(&mut h, "<CR>").is_empty());
     assert_ne!(h.focused_buffer(), Some(b));
     assert!(text(&h, h.focused_buffer().unwrap()).contains("preview of alpha"));

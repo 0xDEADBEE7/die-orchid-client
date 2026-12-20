@@ -259,31 +259,23 @@ impl Live {
         let remaining = meta.remaining_percent;
         let tokens = meta.token_usage.marginal_input;
         let links = Links::from_meta(meta);
-        let mut shown = None;
-        if !events.is_empty() || running || !links.is_empty() {
+        let shown = !events.is_empty() || running || !links.is_empty();
+        if shown {
             b.push("\n");
             history = b.len();
             self.tools = transcript(&mut b, &events, &zone, &self.sections);
-            if !running {
-                shown = Some(b.len() + 1);
-                let line = indicator::line_with_quota(0, true, tokens, remaining) + "\n";
-                b.push("\n")
-                    .read_only(&line, Some(indicator::FACE))
-                    .read_only(&separator(label.as_deref()), Some(face::SEPARATOR))
-                    .push("\n");
-            }
         }
-        // A session already running: its events go above its indicator, not in your input (B2).
+        // Late events belong above the current indicator, even after a completed turn.
         let cursor = b.len();
-        if running {
-            shown = Some(b.len() + 1);
-            b.push("\n")
-                .styled(
-                    &indicator::line_with_quota(0, false, tokens, remaining),
-                    indicator::FACE,
-                )
-                .push("\n")
-                .read_only(&separator(label.as_deref()), Some(face::SEPARATOR))
+        if shown {
+            let line = indicator::line_with_quota(0, !running, tokens, remaining) + "\n";
+            b.push("\n");
+            if running {
+                b.styled(&line, indicator::FACE);
+            } else {
+                b.read_only(&line, Some(indicator::FACE));
+            }
+            b.read_only(&separator(label.as_deref()), Some(face::SEPARATOR))
                 .push("\n");
         }
         let input_at = b.len();
@@ -295,8 +287,8 @@ impl Live {
         self.cursor.set(t, cursor)?;
         self.input.set(t, input_at)?;
         let line_at = self.relations.at.clone();
-        if let Some(at) = shown {
-            line_at.set(t, at)?;
+        if shown {
+            line_at.set(t, cursor + 1)?;
         }
         self.id = Some(meta.id.clone());
         self.meta = Some(meta.clone());
@@ -456,8 +448,9 @@ impl Live {
     }
 
     /// The indicator under the turn's events, where the next event goes, which stays above it.
-    fn show_indicator(&mut self, ctx: &mut Ctx) -> Result {
-        if self.indicator.is_some() {
+    fn show_indicator(&mut self, ctx: &mut Ctx, finished: bool) -> Result {
+        // The mark outlives the spinner; a late send callback must reuse the finished row.
+        if self.relations.at.pos(ctx.text(self.buf)?).is_some() {
             return Ok(());
         }
         let tokens = self
@@ -468,13 +461,15 @@ impl Live {
         let mut b = Build::new();
         b.push("\n")
             .styled(
-                &indicator::line_with_quota(0, false, tokens, remaining),
+                &indicator::line_with_quota(0, finished, tokens, remaining),
                 indicator::FACE,
             )
             .push("\n");
         let t = ctx.text(self.buf)?;
         let at = self.cursor.at(t);
         if at == self.input.at(t) {
+            b.read_only(&separator(self.label().as_deref()), Some(face::SEPARATOR))
+                .push("\n");
             self.above_input(ctx, b, Some(0))?;
         } else {
             let t = ctx.text_mut(self.buf)?;
@@ -483,8 +478,10 @@ impl Live {
         let t = ctx.text_mut(self.buf)?;
         let line = self.relations.at.clone();
         line.set(t, self.cursor.at(t) + 1)?;
-        self.start_indicator(ctx, line, tokens);
-        self.sync_links(ctx)
+        if !finished {
+            self.start_indicator(ctx, line, tokens);
+        }
+        Ok(())
     }
 
     fn draw_indicator(&mut self, ctx: &mut Ctx) -> Result {
@@ -572,7 +569,8 @@ impl Live {
         self.read_events(ctx)?;
         self.sync_links(ctx)?;
         self.hover(ctx, true)?;
-        if status.is_some_and(|s| !s.is_running()) && self.indicator.is_some() {
+        let idle = status.is_some_and(|s| !s.is_running());
+        if idle && self.sending == 0 && self.indicator.is_some() {
             self.finish(ctx)?;
         }
         self.pace(ctx)
@@ -653,7 +651,7 @@ impl Live {
             let time = event.timestamp.unwrap_or_else(Timestamp::now);
             self.begin_turn(ctx, content, time, event.marginal_input())?;
             if self.meta.as_ref().is_some_and(|m| m.status.is_running()) {
-                self.show_indicator(ctx)?;
+                self.show_indicator(ctx, false)?;
             }
             return Ok(());
         }
@@ -775,7 +773,10 @@ impl Live {
     fn sent(&mut self, ctx: &mut Ctx, message: &str, out: Outcome) -> Result {
         self.sending = self.sending.saturating_sub(1);
         match out {
-            Ok(_) => self.show_indicator(ctx)?,
+            Ok(_) => {
+                self.show_indicator(ctx, false)?;
+                self.sync_links(ctx)?;
+            }
             Err(e) => {
                 if let Some(i) = self.sent.iter().position(|s| s == message) {
                     self.sent.remove(i);

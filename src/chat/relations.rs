@@ -1,5 +1,5 @@
-use super::{Build, Live, Mark, Metadata, WIDTH, on_chat, selections, shifted, windows};
-use crate::{browser::preview::Preview, seek};
+use super::{Live, Mark, Metadata, WIDTH, on_chat, selections, shifted, windows};
+use crate::browser::preview::Preview;
 use die_core::{Ctx, Deco, Origin, Result, Sub, TextBuf, WindowId};
 
 #[derive(Default, PartialEq)]
@@ -49,7 +49,7 @@ pub(super) struct Relations {
     pub links: Links,
     hook: Option<Sub>,
     preview: Preview,
-    inserted: Option<die_core::DecorationId>,
+    hint: Option<die_core::DecorationId>,
 }
 
 impl Relations {
@@ -71,20 +71,8 @@ impl Live {
             return Ok(());
         };
         let links = Links::from_meta(meta);
-        if !links.is_empty() && self.relations.at.pos(ctx.text(self.buf)?).is_none() {
-            let line = crate::indicator::line_with_quota(
-                0,
-                true,
-                meta.token_usage.marginal_input,
-                meta.remaining_percent,
-            );
-            let mut b = Build::new();
-            b.push("\n")
-                .read_only(&line, Some(crate::indicator::FACE))
-                .push("\n");
-            let at = self.input.at(ctx.text(self.buf)?);
-            self.above_input(ctx, b, None)?;
-            self.relations.at.set(ctx.text_mut(self.buf)?, at + 1)?;
+        if !links.is_empty() {
+            self.show_indicator(ctx, !meta.status.is_running() && self.sending == 0)?;
         }
         self.refresh_links(ctx, links)
     }
@@ -194,32 +182,65 @@ impl Live {
     }
 
     fn draw_preview(&mut self, ctx: &mut Ctx) -> Result {
+        let width = ctx
+            .focused()
+            .and_then(|w| ctx.window_size(w))
+            .map_or(WIDTH, |s| s.0.min(WIDTH));
         let r = &mut self.relations;
         let t = ctx.text_mut(self.buf)?;
-        let Some(start) = r.at.pos(t) else {
-            return Ok(());
-        };
-        let at = t.line_start(t.line_of(start) + 1);
-        let mut lines = vec![];
-        r.preview.append(&mut lines, WIDTH);
-        let (text, spans) = seek::join(&lines);
-        let old = r.inserted.take().and_then(|id| t.undecorate(id));
-        if text.is_empty() && old.is_none() {
-            return Ok(());
+        if let Some(old) = r.hint.take() {
+            t.undecorate(old);
         }
-        let range = old.map_or(at..at, |d| d.range);
-        let at = range.start;
-        let end = at + text.len();
-        t.tx(Origin::Extension)
-            .silent()
-            .replace(range, text)
-            .commit()?;
-        if at < end {
-            r.inserted = Some(t.decorate(at..end, Deco::ReadOnly)?);
-        }
-        for (range, face) in spans {
-            t.decorate(at + range.start..at + range.end, Deco::Face(face))?;
+        // Use the existing blank line above the indicator, never the transcript or input.
+        if let Some(start) = r.at.pos(t)
+            && let Some(at) = start.checked_sub(1)
+            && t.line_start(t.line_of(at)) == at
+            && let Some(hint) = r.preview.hint(width.saturating_sub(1))
+        {
+            r.hint = Some(t.decorate(at..start, Deco::Virtual(hint.into()))?);
         }
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn poll_before_send_callback_shares_the_turn_indicator() {
+    use crate::{Orchid, chat, cli::FakeRunner, fixtures};
+    use die_core::Harness;
+    use serde_json::json;
+
+    let root = fixtures::TempRoot::new("send-links");
+    let id = "parent";
+    let meta = fixtures::Meta::new(id);
+    meta.write(root.path());
+    fixtures::append(root.path(), id, &[]);
+    let orchid = Orchid::for_tests(root.path(), FakeRunner::new());
+    let mut h = Harness::new(vec![Box::new(orchid)]).unwrap();
+    h.open_text("notes", "").unwrap();
+    chat::open(&mut h, id).unwrap();
+    let buf = h.focused_buffer().unwrap();
+    let mut m: serde_json::Value = serde_json::from_str(&meta.json()).unwrap();
+    m["children"] = json!({"child": {"status": "idle"}});
+    let path = crate::store::metadata_path(root.path(), id);
+    chat::with_chat(&mut h, buf, |chat, ctx| {
+        chat.begin_turn(ctx, "go", jiff::Timestamp::now(), None)?;
+        chat.sending = 1;
+        m["status"] = json!("idle");
+        std::fs::write(&path, m.to_string()).unwrap();
+        chat.tick(ctx)?;
+        assert!(chat.indicator.is_some());
+        m["status"] = json!("running");
+        std::fs::write(&path, m.to_string()).unwrap();
+        chat.tick(ctx)?;
+        chat.sent(ctx, "go", Ok(json!({"status": "running"})))?;
+        m["status"] = json!("idle");
+        std::fs::write(&path, m.to_string()).unwrap();
+        chat.tick(ctx)
+    })
+    .unwrap();
+    let text = h.text(buf).unwrap().rope().to_string();
+    assert_eq!(text.matches("[⣿]").count(), 1, "{text}");
+    let row = text.lines().find(|s| s.starts_with('.')).unwrap();
+    assert!(text.ends_with(&format!("{row}\n{}\n\n", chat::separator(Some("die")))));
 }
