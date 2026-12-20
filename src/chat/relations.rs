@@ -53,6 +53,7 @@ pub(super) struct Relations {
     hook: Option<Sub>,
     preview: Preview,
     timer: Option<Sub>,
+    focus_tick: Option<Sub>,
     hint: Option<die_core::DecorationId>,
 }
 
@@ -153,16 +154,20 @@ impl Live {
         if self.relations.preview.id != id {
             self.dismiss_preview(ctx)?;
             self.relations.preview.id = id.clone();
-            self.relations.timer = (!id.is_empty()).then(|| {
-                ctx.every(PREVIEW_POLL, move |ctx| {
-                    on_chat(ctx, buf, |chat, ctx| chat.hover(ctx, true))
-                })
-            });
+            if id.is_empty() {
+                return Ok(());
+            }
+            self.relations.timer = Some(ctx.every(PREVIEW_POLL, move |ctx| {
+                on_chat(ctx, buf, |chat, ctx| chat.hover(ctx, true))
+            }));
+            self.relations.focus_tick = Some(ctx.every(crate::indicator::TICK, move |ctx| {
+                on_chat(ctx, buf, |chat, ctx| chat.preview_tick(ctx))
+            }));
         } else if !refresh {
             return Ok(());
         }
         let preview = &mut self.relations.preview;
-        if id.is_empty() || preview.job.is_some() {
+        if preview.job.is_some() {
             return Ok(());
         }
         let work = preview.work(ctx)?;
@@ -172,13 +177,6 @@ impl Live {
                 if p.id == id {
                     p.job = None;
                     if p.update(tail) {
-                        if !p.running() {
-                            p.animation = None;
-                        } else if p.animation.is_none() {
-                            p.animation = Some(ctx.every(crate::indicator::TICK, move |ctx| {
-                                on_chat(ctx, buf, |chat, ctx| chat.animate_preview(ctx))
-                            }));
-                        }
                         chat.draw_preview(ctx)?;
                     }
                 }
@@ -188,7 +186,7 @@ impl Live {
         Ok(())
     }
 
-    fn animate_preview(&mut self, ctx: &mut Ctx) -> Result {
+    fn preview_tick(&mut self, ctx: &mut Ctx) -> Result {
         self.hover(ctx, false)?;
         if !self.relations.preview.running() {
             return Ok(());
@@ -199,6 +197,7 @@ impl Live {
 
     pub(super) fn dismiss_preview(&mut self, ctx: &mut Ctx) -> Result {
         self.relations.timer = None;
+        self.relations.focus_tick = None;
         self.relations.preview = Preview::default();
         self.draw_preview(ctx)
     }

@@ -394,7 +394,7 @@ fn hover_reads_each_second_and_animates_locally_without_speeding_up_idle_chat() 
     h.advance(Duration::from_millis(1));
     let stopped = h.screen();
     assert!(stopped.contains("[~42k][⣿]"));
-    assert_eq!(h.next_timer(), Some(h.now() + SECOND));
+    assert_eq!(h.next_timer(), Some(h.now() + indicator::TICK));
     h.advance(SECOND);
     assert_eq!(h.screen(), stopped);
     assert_eq!(period(&mut h), Some(SLOW));
@@ -457,6 +457,50 @@ fn hover_follows_focus_between_splits_of_the_same_chat() {
 }
 
 #[test]
+fn stopped_hover_tracks_split_focus_without_redrawing_or_reading_early() {
+    let root = TempRoot::new("stopped-split");
+    let (mut h, b, w) = hovered(&root, &["first child"]);
+    Meta::new("alpha").write(root.path());
+    Meta::new("bravo").write(root.path());
+    let message = fixtures::message("b", "assistant", "second child");
+    fixtures::append(root.path(), "bravo", &[message]);
+    let mut m: serde_json::Value = serde_json::from_str(&meta("idle").json()).unwrap();
+    m["children"] = json!({"alpha": {"status": "idle"}, "bravo": {"status": "idle"}});
+    std::fs::write(store::metadata_path(root.path(), ID), m.to_string()).unwrap();
+    h.advance(SLOW);
+    let start = h.now();
+    let other = h.split_window(w, Side::Below).unwrap();
+    h.focus(w);
+    let target = text(&h, b).find("\n..").unwrap() + 2;
+    h.text_mut(b).unwrap().set_cursor(other, target);
+    assert!(h.screen().contains("first child"));
+    h.focus(other);
+    h.advance(indicator::TICK);
+    assert!(h.screen().contains("second child"));
+    assert!(!h.screen().contains("first child"));
+    let hint = |h: &Harness| {
+        h.text(b)
+            .unwrap()
+            .decorations()
+            .find_map(|(id, d)| matches!(d.deco, Deco::Virtual(_)).then_some(id))
+            .unwrap()
+    };
+    let before = hint(&h);
+    let message = fixtures::message("c", "assistant", "new result");
+    fixtures::append(root.path(), "bravo", &[message]);
+    h.advance(Duration::from_millis(999));
+    assert_eq!(hint(&h), before);
+    assert!(h.screen().contains("second child"));
+    h.advance(Duration::from_millis(1));
+    assert!(h.screen().contains("new result"));
+    h.text_mut(b).unwrap().set_cursor(w, 0);
+    h.focus(w);
+    h.advance(indicator::TICK);
+    assert!(!h.screen().contains("new result"));
+    assert_eq!(h.next_timer(), Some(start + SLOW));
+}
+
+#[test]
 fn switching_splits_loads_the_new_target_on_the_next_frame() {
     let root = TempRoot::new("hover-retarget");
     let (mut h, b, w) = hovered(&root, &["active child"]);
@@ -477,7 +521,7 @@ fn switching_splits_loads_the_new_target_on_the_next_frame() {
     h.advance(indicator::TICK);
     assert!(h.screen().contains("other child"));
     assert!(!h.screen().contains("active child"));
-    assert_eq!(h.next_timer(), Some(h.now() + SECOND));
+    assert_eq!(h.next_timer(), Some(h.now() + indicator::TICK));
     assert_eq!(text(&h, b), original);
 }
 

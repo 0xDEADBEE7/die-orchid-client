@@ -20,7 +20,6 @@ pub(super) fn list_height((width, height): (usize, usize)) -> usize {
 pub(crate) struct Preview {
     pub(crate) id: String,
     pub(crate) job: Option<Sub>,
-    pub(crate) animation: Option<Sub>,
     poll: Option<poll::Polling>,
     tail: Option<Tail>,
     frame: usize,
