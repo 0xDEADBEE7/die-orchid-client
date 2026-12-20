@@ -111,7 +111,15 @@ const SLASH_DOES: [Slash; 6] = [
 #[derive(Default)]
 pub struct Chat(Option<Box<Live>>);
 
-impl Mode for Chat {}
+impl Mode for Chat {
+    fn on_resize(&mut self, _: WindowId, _: usize, _: usize, ctx: &mut Ctx) {
+        if let Some(chat) = self.0.as_mut()
+            && let Err(e) = chat.draw_preview(ctx)
+        {
+            let _ = log::log(ctx, &format!("Resize relation preview: {e}"));
+        }
+    }
+}
 
 /// What a chat needs of the extension, kept so the chat runs with the extension checked out too.
 #[derive(Clone)]
@@ -449,14 +457,18 @@ impl Live {
 
     /// The indicator under the turn's events, where the next event goes, which stays above it.
     fn show_indicator(&mut self, ctx: &mut Ctx, finished: bool) -> Result {
-        // The mark outlives the spinner; a late send callback must reuse the finished row.
-        if self.relations.at.pos(ctx.text(self.buf)?).is_some() {
-            return Ok(());
-        }
         let tokens = self
             .meta
             .as_ref()
             .map_or(0, |m| m.token_usage.marginal_input);
+        // Metadata may first report running after the turn already has a completed row.
+        if self.relations.at.pos(ctx.text(self.buf)?).is_some() {
+            if !finished && self.indicator.is_none() {
+                self.start_indicator(ctx, self.relations.at.clone(), tokens);
+                self.draw_indicator(ctx)?;
+            }
+            return Ok(());
+        }
         let remaining = self.meta.as_ref().and_then(|m| m.remaining_percent);
         let mut b = Build::new();
         b.push("\n")

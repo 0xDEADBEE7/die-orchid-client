@@ -27,11 +27,17 @@ pub(crate) struct Preview {
 
 #[derive(PartialEq)]
 pub(crate) struct Tail {
-    lines: Vec<Line>,
+    lines: Vec<Entry>,
     stamp: Option<(u64, SystemTime)>,
     workspace: String,
     tokens: u64,
     running: bool,
+}
+
+#[derive(Clone, PartialEq)]
+struct Entry {
+    line: Line,
+    compact: String,
 }
 
 impl Preview {
@@ -135,9 +141,23 @@ impl Preview {
 
     pub(crate) fn hint(&self, width: usize) -> Option<String> {
         let tail = self.tail.as_ref()?;
-        let last = tail.lines.last().map_or("", |line| line.text.as_str());
-        let hint = format!("{}: {last}", tail.workspace);
-        Some(parse::truncate_width(&hint, width, ".."))
+        let status = indicator::line(self.frame, !tail.running, tail.tokens);
+        let status = status.trim_start();
+        let room = width.checked_sub(parse::width(status) + 1)?;
+        let name = parse::truncate_width(&tail.workspace, room / 3, "");
+        let mut hint = format!("{name} {status}");
+        let mut left = room - parse::width(&name);
+        for (i, entry) in tail.lines.iter().enumerate() {
+            let share = left / (tail.lines.len() - i);
+            let sep = if share >= 7 { " | " } else { " " };
+            let cols = share.checked_sub(sep.len())?;
+            let text =
+                parse::truncate_width(&entry.compact, cols, if cols > 3 { ".." } else { "" });
+            hint.push_str(sep);
+            hint.push_str(&text);
+            left -= sep.len() + parse::width(&text);
+        }
+        Some(hint)
     }
 
     pub fn append(&self, lines: &mut Vec<Line>, width: usize) {
@@ -146,7 +166,7 @@ impl Preview {
         lines.push(Line::default());
         lines.push(Line::new(&"─".repeat(width), Some(seek::face::SEPARATOR)));
         lines.push(Line::default());
-        lines.extend(t.lines.iter().cloned().map(|l| l.truncated(width)));
+        lines.extend(t.lines.iter().map(|e| e.line.clone().truncated(width)));
         lines.resize(end - 2, Line::default());
         let status = indicator::line(self.frame, !t.running, t.tokens);
         lines.push(Line::new(
@@ -164,7 +184,7 @@ impl Preview {
     }
 }
 
-fn recent(path: &Path, bytes: u64, zone: &TimeZone) -> Vec<Line> {
+fn recent(path: &Path, bytes: u64, zone: &TimeZone) -> Vec<Entry> {
     let Ok(history) = store::restore(path, bytes, 128, |e| parse::shows(e, true)) else {
         return vec![];
     };
@@ -175,13 +195,29 @@ fn recent(path: &Path, bytes: u64, zone: &TimeZone) -> Vec<Line> {
         .take(3)
         .map(|run| {
             if ToolGroup::includes(&run[0]) {
-                return Line::new(&ToolGroup::summary(run).stub(zone), Some(parse::face::STUB));
+                let stub = ToolGroup::summary(run).stub(zone);
+                let calls: usize = run
+                    .iter()
+                    .map(|event| match &event.kind {
+                        store::EventKind::ToolCall { calls } => calls.len(),
+                        _ => 0,
+                    })
+                    .sum();
+                return Entry {
+                    line: Line::new(&stub, Some(parse::face::STUB)),
+                    compact: format!("tools: {calls}"),
+                };
             }
-            match parse::shown(&run[0], true, zone) {
+            let line = match parse::shown(&run[0], true, zone) {
                 parse::Shown::Sections(s) => Line::new(&s[0].stub, Some(s[0].face)),
                 parse::Shown::Raw(s) => Line::new(&parse::preview(&s), None),
                 parse::Shown::Nothing => Line::default(),
-            }
+            };
+            let compact = match &run[0].kind {
+                store::EventKind::Message { content, .. } => parse::preview(content),
+                _ => line.text.split_whitespace().collect::<Vec<_>>().join(" "),
+            };
+            Entry { line, compact }
         })
         .collect();
     lines.reverse();

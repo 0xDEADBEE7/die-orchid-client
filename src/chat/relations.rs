@@ -181,12 +181,17 @@ impl Live {
         Ok(())
     }
 
-    fn draw_preview(&mut self, ctx: &mut Ctx) -> Result {
-        let width = ctx
-            .focused()
-            .and_then(|w| ctx.window_size(w))
-            .map_or(WIDTH, |s| s.0.min(WIDTH));
+    pub(super) fn draw_preview(&mut self, ctx: &mut Ctx) -> Result {
         let r = &mut self.relations;
+        if r.hint.is_none() && r.preview.id.is_empty() {
+            return Ok(());
+        }
+        // Virtual text is shared by every window on the buffer.
+        let t = ctx.text(self.buf)?;
+        let width = windows(ctx, self.buf)
+            .into_iter()
+            .filter_map(|w| t.geometry(w))
+            .fold(WIDTH, |width, g| width.min(g.text_w));
         let t = ctx.text_mut(self.buf)?;
         if let Some(old) = r.hint.take() {
             t.undecorate(old);

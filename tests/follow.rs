@@ -189,6 +189,118 @@ fn late_events_stay_above_the_restored_indicator() {
 }
 
 #[test]
+fn linked_external_turn_restarts_when_running_metadata_arrives_late() {
+    let root = TempRoot::new("late-running");
+    let mut h = harness(&root, &FakeRunner::new());
+    let (b, w) = opened(&mut h, &root, meta("idle"), &[]);
+    keys(&mut h, "idraft");
+    linked_session(&root, "idle");
+    fixtures::append(root.path(), ID, &[fixtures::message("u", "user", "go")]);
+    h.advance(SLOW);
+    check_linked_turn(&h, b, w, 0);
+    linked_session(&root, "running");
+    fixtures::append(
+        root.path(),
+        ID,
+        &[fixtures::message("a", "assistant", "reply")],
+    );
+    h.advance(SLOW);
+    let status = |h: &mut Harness| {
+        let screen = h.screen();
+        assert_eq!(screen.matches("[~63k][94%]").count(), 1, "{screen}");
+        let row = screen.lines().find(|l| l.starts_with('.')).unwrap();
+        assert!(!row.contains("[⣿]"), "{screen}");
+        row.to_owned()
+    };
+    let first = status(&mut h);
+    h.advance(indicator::TICK);
+    assert_ne!(first, status(&mut h));
+    h.advance(FAST);
+    status(&mut h);
+    linked_session(&root, "idle");
+    h.advance(FAST);
+    check_linked_turn(&h, b, w, 0);
+}
+
+fn hovered(root: &TempRoot, entries: &[&str]) -> (Harness, BufferId, WindowId) {
+    let mut h = harness(root, &FakeRunner::new());
+    let mut child = Meta::new("alpha");
+    child.working_dir = Some("/tmp/orchids".into());
+    child.status = "running".into();
+    child.marginal_input = 42000;
+    child.write(root.path());
+    for (i, content) in entries.iter().enumerate() {
+        let message = fixtures::message(&i.to_string(), "assistant", content);
+        fixtures::append(root.path(), "alpha", &[message]);
+    }
+    let (b, w) = opened(&mut h, root, meta("idle"), &[]);
+    keys(&mut h, "idraft<Esc>");
+    linked_session(root, "idle");
+    h.advance(SLOW);
+    let at = text(&h, b).find("\n.").unwrap() + 1;
+    h.text_mut(b).unwrap().set_cursor(w, at);
+    keys(&mut h, "0");
+    h.run_until_idle();
+    (h, b, w)
+}
+
+#[test]
+fn hover_shows_three_recent_entries_and_live_child_status() {
+    let root = TempRoot::new("recent-links");
+    let (mut h, b, _) = hovered(
+        &root,
+        &["stale", "first update", "second update", "third update"],
+    );
+    let screen = h.screen();
+    for part in [
+        "first update",
+        "second update",
+        "third update",
+        "orchids",
+        "[~42k][",
+    ] {
+        assert!(screen.contains(part), "{screen}");
+    }
+    assert!(!screen.contains("stale"));
+    assert!(!screen.contains("[~42k][⣿]"));
+    h.advance(SLOW);
+    h.run_until_idle();
+    assert_ne!(screen, h.screen());
+    keys(&mut h, "l");
+    assert!(!h.screen().contains("orchids"));
+    assert_eq!(input(&h, b), "draft");
+}
+
+#[test]
+fn resizing_cached_hover_does_not_move_parent_rows() {
+    let root = TempRoot::new("resize-links");
+    let (mut h, b, w) = hovered(
+        &root,
+        &["long entry with many words to fill the entire preview row"],
+    );
+    let original = text(&h, b);
+    let at = cursor(&h, b, w);
+    assert!(h.screen().contains("long entry"));
+    h.set_window_size(34, 40);
+    let small = h.screen();
+    assert!(small.contains("long"), "{small}");
+    assert_eq!(cursor(&h, b, w), at);
+    assert_eq!(text(&h, b), original);
+    keys(&mut h, "l");
+    let plain = h.screen();
+    for marker in ["[94%]", "draft"] {
+        let row = |s: &str| s.lines().position(|l| l.contains(marker)).unwrap();
+        assert_eq!(row(&small), row(&plain), "{small}\n{plain}");
+    }
+    assert!(!plain.contains("long"));
+    keys(&mut h, "h");
+    h.set_window_size(80, 40);
+    assert!(h.screen().contains("long entry with many words"));
+    keys(&mut h, "<CR>");
+    assert_ne!(h.focused_buffer(), Some(b));
+}
+
+#[test]
 fn hover_follows_the_child_across_status_groups() {
     let root = TempRoot::new("relations");
     let mut h = harness(&root, &FakeRunner::new());

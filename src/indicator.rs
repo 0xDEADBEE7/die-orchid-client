@@ -85,7 +85,7 @@ impl Indicator {
         let links = old[..old.len() - prefix.len()].trim_end();
         if !prefix
             .strip_suffix(']')
-            .is_some_and(|s| s.ends_with(FRAMES))
+            .is_some_and(|s| s.ends_with(FRAMES) || s.ends_with('⣿'))
         {
             return Ok(());
         }
