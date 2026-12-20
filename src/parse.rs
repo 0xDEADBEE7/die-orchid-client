@@ -121,7 +121,7 @@ pub fn format_tokens(tokens: u64) -> String {
     format!("{:>4}", truncate_width(&count, 4, ""))
 }
 
-/// A cumulative input count in 6 columns, as the restored line shows it:
+/// A cumulative input count in 6 columns:
 /// `NNNNNk` below a hundred million, else `NNNm`.
 pub fn format_cumulative(tokens: u64) -> String {
     let count = if tokens < 100_000_000 {
@@ -1099,11 +1099,8 @@ mod tests {
     }
 
     #[test]
-    fn the_restored_line_right_aligns_its_tokens() {
-        let tokens = format!("[{}]", format_cumulative(4_200_000));
-        let restored = right_aligned("[session restored]", &tokens);
-        assert!(restored.starts_with("[session restored]") && restored.ends_with("[ 4200k]"));
-        assert_eq!(width(&restored), 80);
+    fn right_alignment_pads_to_80_columns() {
+        assert_eq!(width(&right_aligned("", "[~39k][⣿]")), 80);
         assert_eq!(
             right_aligned(&"x".repeat(80), "[y]"),
             format!("{} [y]", "x".repeat(80))

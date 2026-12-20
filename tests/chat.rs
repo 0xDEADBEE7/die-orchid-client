@@ -143,11 +143,8 @@ fn a_restore_lays_the_chat_out_as_emacs_did() {
         stub("[user]", "hello there"),
         "[user]    [hello there                                    ]    [ 63k] [11:16:46]"
     );
-    let restored = chat::restored_line(4_200_000);
-    assert_eq!(
-        restored,
-        format!("[session restored]{}[ 4200k]\n", " ".repeat(54))
-    );
+    let restored = chat::restored_line(MARGINAL);
+    assert_eq!(restored, format!("{}[~63k][⣿]\n", " ".repeat(71)));
     let tools = stub("[tool]", &format!("{0} [1] {0}", "─".repeat(21)));
     let want = [
         "Workspace: /tmp/die\nAgent: default\n".to_string(),
@@ -211,7 +208,7 @@ fn a_restore_lays_the_chat_out_as_emacs_did() {
     assert_eq!(faces_at(&h, b, pos("[user]")), [face::USER_STUB]);
     assert_eq!(faces_at(&h, b, pos("[agnt]")), [face::STUB]);
     assert_eq!(faces_at(&h, b, pos("[fail]")), [face::FAILURE_STUB]);
-    assert_eq!(faces_at(&h, b, pos("[session restored]")), ["shadow"]);
+    assert_eq!(faces_at(&h, b, pos("[~63k]")), ["shadow"]);
     // Read-only exactly where Emacs had it: the restored line and the separator after it.
     assert_eq!(read_only(&h, b), [restored, sep]);
     // In the selected window, at the end, in normal state, as Emacs's `(goto-char (point-max))`.
@@ -510,7 +507,7 @@ fn tab_in_insert_state_toggles_too_and_in_the_input_its_a_tab() {
     keys(&mut h, "<Tab>");
     assert!(text(&h, b).ends_with("\n\na\t\tb"), "{:?}", text(&h, b));
     // Anywhere else, a word on what TAB is for.
-    on(&mut h, b, w, "[session restored]", 0);
+    on(&mut h, b, w, "[~63k]", 0);
     assert!(keys(&mut h, "<Tab>").is_empty());
     assert_eq!(h.messages.last().unwrap(), chat::TAB_ELSEWHERE);
 }
@@ -553,7 +550,7 @@ fn the_read_only_parts_refuse_your_edits_and_take_the_chats() {
     let errors = keys(&mut h, "dd");
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors[0].contains("read-only"), "{errors:?}");
-    on(&mut h, b, w, "[session restored]", 0);
+    on(&mut h, b, w, "[~63k]", 0);
     assert_eq!(keys(&mut h, "x").len(), 1);
     assert_eq!(text(&h, b), before);
     // The rest of the transcript is yours to edit, as in Emacs.

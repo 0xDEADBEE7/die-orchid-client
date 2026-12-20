@@ -12,7 +12,7 @@
 //! [user]    [first 47 columns ...]    [ 63k] [11:16:46]     collapsed: TAB shows it all
 //! [agnt]    [...]                     [ 94k] [11:16:52]
 //!
-//! [session restored]                                   [ 4200k]   read-only
+//!                                                    [~94k][⣿]   read-only
 //! ──────────────────  dir  ──────────────────  read-only
 //!
 //! <your input>
@@ -257,13 +257,12 @@ impl Live {
             b.push("\n");
             history = b.len();
             self.tools = transcript(&mut b, &events, &zone, &self.sections);
-            if !events.is_empty() {
-                let line = restored_line(meta.token_usage.cumulative_input);
-                b.push("\n").read_only(&line, Some(indicator::FACE));
-                if !running {
-                    b.read_only(&separator(label.as_deref()), Some(face::SEPARATOR))
-                        .push("\n");
-                }
+            if !running {
+                let line = restored_line(meta.token_usage.marginal_input);
+                b.push("\n")
+                    .read_only(&line, Some(indicator::FACE))
+                    .read_only(&separator(label.as_deref()), Some(face::SEPARATOR))
+                    .push("\n");
             }
         }
         // A session already running: its events go above its indicator, not in your input (B2).
@@ -884,17 +883,9 @@ pub fn rule() -> String {
     "─".repeat(WIDTH)
 }
 
-/// `[session restored]`, and the session's cumulative input at column 80 if it has any, then a
-/// newline.
+/// A completed turn's indicator with the session's marginal input.
 pub fn restored_line(tokens: u64) -> String {
-    let line = match tokens {
-        0 => "[session restored]".to_string(),
-        n => parse::right_aligned(
-            "[session restored]",
-            &format!("[{}]", parse::format_cumulative(n)),
-        ),
-    };
-    line + "\n"
+    indicator::line(0, true, tokens) + "\n"
 }
 
 /// The chat buffer's name for `meta`: `*orchid-chat-<agent>-<wsdir>-<id5>*`, downcased, with

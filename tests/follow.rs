@@ -99,7 +99,9 @@ fn cursor(h: &Harness, b: BufferId, w: WindowId) -> usize {
 /// The indicator's row, if it shows.
 fn indicator_row(h: &mut Harness) -> Option<String> {
     let all = rows(h);
-    all.into_iter().find(|r| r.trim_start().starts_with("[~"))
+    all.into_iter()
+        .rev()
+        .find(|r| r.trim_start().starts_with("[~"))
 }
 
 fn period(h: &mut Harness) -> Option<Duration> {
@@ -219,8 +221,9 @@ fn what_you_type_stays_put_while_a_turns_events_stream_in() {
     let at = |s: &str| t.find(s).unwrap();
     assert!(at("[user]    [first ") < at("[agnt]    [streamed reply"));
     assert!(at("[agnt]    [streamed reply") < at("[rslt]"));
-    assert!(at("[rslt]") < at("[~"));
-    assert!(at("[~") < at("\n\nhello"));
+    let current = t.rfind("[~").unwrap();
+    assert!(at("[rslt]") < current);
+    assert!(current < at("\n\nhello"));
     // Esc leaves insert state, `.` is what you typed, and undo takes back only that.
     assert!(keys(&mut h, "<Esc>").is_empty());
     assert_eq!(h.state_of(b), State::Normal);
@@ -430,10 +433,8 @@ fn a_session_running_when_it_opens_streams_above_its_indicator() {
     let (b, _) = opened(&mut h, &root, meta("running"), &events);
     assert_eq!(period(&mut h), Some(FAST));
     let shown = rows(&mut h);
-    let at = shown
-        .iter()
-        .position(|r| r.starts_with("[session restored]"))
-        .unwrap();
+    let at = shown.iter().position(|r| r.starts_with("[user]")).unwrap();
+    assert_eq!(shown.iter().filter(|r| r.contains("[~")).count(), 1);
     assert!(shown[at + 2].ends_with("[⢹]"));
     assert_eq!(shown[at + 3], chat::separator(Some("die")));
     fixtures::append(
@@ -443,7 +444,7 @@ fn a_session_running_when_it_opens_streams_above_its_indicator() {
     );
     h.advance(FAST);
     let t = text(&h, b);
-    let restored = t.find("[session restored]").unwrap();
+    let restored = t.find("[user]").unwrap();
     let reply = t.find("[agnt]    [late reply").unwrap();
     assert!(restored < reply && reply < t.find("[~").unwrap(), "{t}");
     assert_eq!(input(&h, b), "", "not in your input (B2)");
@@ -780,7 +781,7 @@ fn a_turn_sent_from_elsewhere_shows_as_one_of_yours() {
     );
     h.advance(FAST);
     let t = text(&h, b);
-    assert!(t.find("[agnt]    [seen here").unwrap() < t.find("[~").unwrap());
+    assert!(t.find("[agnt]    [seen here").unwrap() < t.rfind("[~").unwrap());
     meta("idle").write(root.path());
     h.advance(FAST);
     assert!(indicator_row(&mut h).unwrap().ends_with("[⣿]"));

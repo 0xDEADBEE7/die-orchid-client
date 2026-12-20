@@ -13,7 +13,7 @@ Agent: default
 [read]    [todo.md]                                    [ 13k] [10:02:13]
 [agnt]    [There are four open items: ...]             [ 15k] [10:02:19]
 
-[session restored]                                                     [  15k]
+                                                                       [~15k][⣿]
 ───────────────────────────────────  notes  ───────────────────────────────────
 
 Now group them by priority█

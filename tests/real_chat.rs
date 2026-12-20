@@ -140,10 +140,7 @@ fn a_chat_talks_to_orchid_0_2_2() {
         t.contains("[user]    [hello") && t.contains("[agnt]    [hello"),
         "{t}"
     );
-    assert!(
-        t.contains("[session restored]") && t.ends_with("\n\nunsent"),
-        "{t:?}"
-    );
+    assert!(t.contains("[⣿]") && t.ends_with("\n\nunsent"), "{t:?}");
 
     // Done: archive it, which the chat says once.
     let cli = die_orchid_client::cli(&mut h).unwrap();
