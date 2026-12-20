@@ -118,6 +118,28 @@ fn assert_status_colors(h: &mut Harness, status: &str, running: bool) -> usize {
     row
 }
 
+fn assert_status_separator_colors(h: &mut Harness, status_row: usize, running: bool) {
+    let grey = h.face_style("orchid-chat-separator").unwrap().fg.unwrap();
+    let scene = h.scene();
+    let active = status_row + 1;
+    let separator = chat::separator(Some("die"));
+    assert_eq!(scene.row_text(active), separator);
+    for row in 0..scene.rows {
+        let line = scene.row_text(row);
+        if line != separator && line != chat::rule() {
+            continue;
+        }
+        let fg = if running && row == active {
+            Rgb::hex("#ffffff")
+        } else {
+            grey
+        };
+        for (col, cell) in scene.row(row)[..80].iter().enumerate() {
+            assert_eq!(cell.fg, fg, "separator row {row}, column {col}");
+        }
+    }
+}
+
 fn assert_white_hover(h: &mut Harness, marker: &str) -> String {
     let scene = h.scene();
     let (row, line) = (0..scene.rows)
@@ -309,6 +331,8 @@ fn unlinked_external_turn_gets_a_status_when_running_metadata_arrives_late() {
     );
     let history = text(&h, b);
     let historical_row = history.lines().find(|row| row.ends_with("[⣿]")).unwrap();
+    let y = assert_status_colors(&mut h, historical_row, false);
+    assert_status_separator_colors(&mut h, y, false);
     keys(&mut h, "idraft");
     fixtures::append(root.path(), ID, &[fixtures::message("u", "user", "go")]);
     h.advance(SLOW);
@@ -466,9 +490,7 @@ fn linked_external_turn_restarts_when_running_metadata_arrives_late() {
         let row = screen.lines().find(|l| l.starts_with('.')).unwrap();
         assert_eq!(row.ends_with("[⣿]"), !running, "{screen}");
         let y = assert_status_colors(h, row, running);
-        let sep = h.face_style("orchid-chat-separator").unwrap().fg.unwrap();
-        let scene = h.scene();
-        assert_eq!(scene.row(y + 1)[77].fg, sep, "separator below spinner");
+        assert_status_separator_colors(h, y, running);
         row.to_owned()
     };
     let first = status(&mut h, true);
@@ -1248,7 +1270,8 @@ fn the_indicator_ticks_while_a_turn_runs_and_finishes_on_each_of_orchids_ends() 
             }
             let row = indicator_row(&mut h).unwrap();
             assert_eq!(row.trim_start(), format!("[~63k][{dot}]"));
-            assert_status_colors(&mut h, row.trim_start(), true);
+            let y = assert_status_colors(&mut h, row.trim_start(), true);
+            assert_status_separator_colors(&mut h, y, true);
         }
         h.advance(SECOND);
         let running = h.with_ext(|o: &mut Orchid, _| o.session(ID).map(|s| s.status));
@@ -1277,8 +1300,10 @@ fn the_indicator_ticks_while_a_turn_runs_and_finishes_on_each_of_orchids_ends() 
 fn a_new_turn_dims_the_previous_status_even_before_it_was_seen_stopping() {
     let root = TempRoot::new("status-rollover");
     let mut h = harness(&root, &FakeRunner::new());
-    opened(&mut h, &root, meta("running"), &[]);
-    assert_status_colors(&mut h, "[~63k][⢹]", true);
+    let (b, _) = opened(&mut h, &root, meta("running"), &[]);
+    keys(&mut h, "idraft");
+    let y = assert_status_colors(&mut h, "[~63k][⢹]", true);
+    assert_status_separator_colors(&mut h, y, true);
 
     let mut m = meta("running");
     m.marginal_input = 84_000;
@@ -1290,7 +1315,16 @@ fn a_new_turn_dims_the_previous_status_even_before_it_was_seen_stopping() {
     let previous = screen.lines().find(|row| row.contains("[~63k]")).unwrap();
     let current = screen.lines().find(|row| row.contains("[~84k]")).unwrap();
     assert_status_colors(&mut h, previous, false);
-    assert_status_colors(&mut h, current, true);
+    let y = assert_status_colors(&mut h, current, true);
+    assert_status_separator_colors(&mut h, y, true);
+    assert_eq!(input(&h, b), "draft");
+
+    m.status = "idle".into();
+    m.write(root.path());
+    h.advance(FAST);
+    let y = assert_status_colors(&mut h, "[~84k][⣿]", false);
+    assert_status_separator_colors(&mut h, y, false);
+    assert_eq!(input(&h, b), "draft");
 }
 
 #[test]
@@ -1346,7 +1380,8 @@ fn a_session_running_when_it_opens_streams_above_its_indicator() {
     let at = shown.iter().position(|r| r.starts_with("[user]")).unwrap();
     assert_eq!(shown.iter().filter(|r| r.contains("[~")).count(), 1);
     assert!(shown[at + 2].ends_with("[⢹]"));
-    assert_status_colors(&mut h, "[~63k][⢹]", true);
+    let y = assert_status_colors(&mut h, "[~63k][⢹]", true);
+    assert_status_separator_colors(&mut h, y, true);
     assert_eq!(shown[at + 3], chat::separator(Some("die")));
     fixtures::append(
         root.path(),

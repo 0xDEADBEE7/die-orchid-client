@@ -48,8 +48,8 @@ use crate::store::{self, Event, Metadata, Restored, Tail};
 use crate::{Kind, Options, Orchid, face, log};
 use die_core::session::{Value, json};
 use die_core::{
-    Args, BufferId, Checkout, Ctx, DecorationId, Dir, Error, Mode, Origin, PromptSpec, Registry,
-    Result, Selection, ShowIn, State, WindowId, parse_keys,
+    Args, BufferId, Checkout, Ctx, Deco, DecorationId, Dir, Error, Mode, Origin, PromptSpec,
+    Registry, Result, Selection, ShowIn, State, WindowId, parse_keys,
 };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -196,6 +196,7 @@ struct Live {
     first_user: bool,
     relations: Relations,
     indicator: Option<Indicator>,
+    running_separator: Option<DecorationId>,
     /// A new user stub is in place, but its running indicator has not started.
     awaiting_indicator: bool,
     polling: Option<Polling>,
@@ -227,6 +228,7 @@ impl Live {
             first_user: false,
             relations: Relations::default(),
             indicator: None,
+            running_separator: None,
             awaiting_indicator: false,
             polling: None,
             sending: 0,
@@ -307,7 +309,7 @@ impl Live {
         self.tail = Tail::at(restored.end);
         self.seen = restored.seen;
         if running {
-            self.start_indicator(ctx, line_at, tokens);
+            self.start_indicator(ctx, line_at, tokens)?;
         }
         self.refresh_links(ctx, links)
     }
@@ -452,7 +454,35 @@ impl Live {
 
     // -------------------------------------------------------------- the indicator
 
-    fn start_indicator(&mut self, ctx: &mut Ctx, at: Mark, tokens: u64) {
+    fn highlight_status_separator(&mut self, ctx: &mut Ctx, at: &Mark) -> Result {
+        let t = ctx.text_mut(self.buf)?;
+        let Some(status) = at.pos(t) else {
+            return Ok(());
+        };
+        let start = t.line_start(t.line_of(status) + 1);
+        let span = t.decorations_at(start).find_map(|(id, d)| {
+            (d.range.start == start && matches!(d.deco, Deco::Face(face::SEPARATOR)))
+                .then(|| (id, d.range.clone()))
+        });
+        if let Some((id, range)) = span {
+            let ids = t.redecorate(&[id], vec![(range, Deco::Face(face::RUNNING_STATUS))])?;
+            self.running_separator = Some(ids[0]);
+        }
+        Ok(())
+    }
+
+    fn dim_status_separator(&mut self, ctx: &mut Ctx) -> Result {
+        if let Some(id) = self.running_separator.take() {
+            let t = ctx.text_mut(self.buf)?;
+            if let Some(d) = t.decoration(id) {
+                t.redecorate(&[id], vec![(d.range.clone(), Deco::Face(face::SEPARATOR))])?;
+            }
+        }
+        Ok(())
+    }
+
+    fn start_indicator(&mut self, ctx: &mut Ctx, at: Mark, tokens: u64) -> Result {
+        self.highlight_status_separator(ctx, &at)?;
         let mut ind = Indicator::new(ctx, at, tokens);
         ind.remaining = self.meta.as_ref().and_then(|m| m.remaining_percent);
         let buf = self.buf;
@@ -460,6 +490,7 @@ impl Live {
         ind.timer = Some(ctx.every(indicator::TICK, tick));
         self.indicator = Some(ind);
         self.awaiting_indicator = false;
+        Ok(())
     }
 
     fn sync_status(&mut self, ctx: &mut Ctx) -> Result {
@@ -485,7 +516,7 @@ impl Live {
         // A linked turn can have a placeholder row before its running metadata arrives.
         if self.relations.at.pos(ctx.text(self.buf)?).is_some() {
             if !finished && self.indicator.is_none() {
-                self.start_indicator(ctx, self.relations.at.clone(), tokens);
+                self.start_indicator(ctx, self.relations.at.clone(), tokens)?;
                 self.draw_indicator(ctx)?;
             }
             return Ok(());
@@ -510,7 +541,7 @@ impl Live {
         let line = self.relations.at.clone();
         line.set(t, self.cursor.at(t) + 1)?;
         if !finished {
-            self.start_indicator(ctx, line, tokens);
+            self.start_indicator(ctx, line, tokens)?;
         }
         Ok(())
     }
@@ -518,6 +549,7 @@ impl Live {
     fn dim_indicator(&mut self, ctx: &mut Ctx) -> Result {
         if let Some(ind) = self.indicator.take() {
             ind.dim(ctx.text_mut(self.buf)?)?;
+            self.dim_status_separator(ctx)?;
         }
         Ok(())
     }
@@ -538,6 +570,7 @@ impl Live {
             return Ok(());
         };
         ind.draw(ctx, self.buf, true)?;
+        self.dim_status_separator(ctx)?;
         let wins = windows(ctx, self.buf);
         // In visual state the selection stretches to the end, as Emacs's `(goto-char
         // (point-max))` stretched the region.
