@@ -1,6 +1,9 @@
 use super::{Live, Mark, Metadata, WIDTH, on_chat, selections, shifted, windows};
 use crate::browser::preview::Preview;
 use die_core::{Ctx, Deco, Origin, Result, Sub, TextBuf, WindowId};
+use std::time::Duration;
+
+const PREVIEW_POLL: Duration = Duration::from_secs(1);
 
 #[derive(Default, PartialEq)]
 pub(super) struct Links {
@@ -152,7 +155,7 @@ impl Live {
             self.draw_preview(ctx)?;
             self.relations.preview.id = id.clone();
             self.relations.timer = (!id.is_empty()).then(|| {
-                ctx.every(std::time::Duration::from_millis(300), move |ctx| {
+                ctx.every(PREVIEW_POLL, move |ctx| {
                     on_chat(ctx, buf, |chat, ctx| chat.hover(ctx, true))
                 })
             });
@@ -170,6 +173,13 @@ impl Live {
                 if p.id == id {
                     p.job = None;
                     if p.update(tail) {
+                        if !p.running() {
+                            p.animation = None;
+                        } else if p.animation.is_none() {
+                            p.animation = Some(ctx.every(crate::indicator::TICK, move |ctx| {
+                                on_chat(ctx, buf, |chat, ctx| chat.animate_preview(ctx))
+                            }));
+                        }
                         chat.draw_preview(ctx)?;
                     }
                 }
@@ -177,6 +187,14 @@ impl Live {
             })
         }));
         Ok(())
+    }
+
+    fn animate_preview(&mut self, ctx: &mut Ctx) -> Result {
+        if ctx.focused_buffer() != Some(self.buf) {
+            return self.hover(ctx, false);
+        }
+        self.relations.preview.advance_frame();
+        self.draw_preview(ctx)
     }
 
     pub(super) fn clear_links(&mut self, ctx: &mut Ctx) -> Result {

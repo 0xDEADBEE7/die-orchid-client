@@ -20,6 +20,7 @@ pub(super) fn list_height((width, height): (usize, usize)) -> usize {
 pub(crate) struct Preview {
     pub(crate) id: String,
     pub(crate) job: Option<Sub>,
+    pub(crate) animation: Option<Sub>,
     poll: Option<poll::Polling>,
     tail: Option<Tail>,
     frame: usize,
@@ -110,12 +111,19 @@ impl Preview {
     }
 
     pub(crate) fn update(&mut self, tail: Option<Tail>) -> bool {
-        if !tail.as_ref().is_some_and(|t| t.running) && self.tail == tail {
+        if self.tail == tail {
             return false;
         }
         self.tail = tail;
-        self.frame = self.frame.wrapping_add(1);
         true
+    }
+
+    pub(crate) fn running(&self) -> bool {
+        self.tail.as_ref().is_some_and(|t| t.running)
+    }
+
+    pub(crate) fn advance_frame(&mut self) {
+        self.frame = self.frame.wrapping_add(1);
     }
 
     fn load(&mut self, ctx: &mut Ctx, buf: BufferId) -> Result {
@@ -131,7 +139,8 @@ impl Preview {
                 if let Some(poll) = &p.poll {
                     poll::set_fast(ctx, poll, running)?;
                 }
-                if p.update(tail) {
+                if p.update(tail) || running {
+                    p.advance_frame();
                     b.schedule(ctx, buf);
                 }
                 Ok(())

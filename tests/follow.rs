@@ -328,7 +328,7 @@ fn hovered(root: &TempRoot, entries: &[&str]) -> (Harness, BufferId, WindowId) {
 }
 
 #[test]
-fn hover_refreshes_every_300ms_without_speeding_up_idle_chat() {
+fn hover_reads_each_second_and_animates_locally_without_speeding_up_idle_chat() {
     let root = TempRoot::new("hover-clock");
     let (mut h, b, w) = hovered(&root, &["first"]);
     let original = text(&h, b);
@@ -336,27 +336,52 @@ fn hover_refreshes_every_300ms_without_speeding_up_idle_chat() {
     let start = h.now();
     let next = fixtures::message("next", "assistant", "new answer");
     fixtures::append(root.path(), "alpha", &[next]);
-    for _ in 0..20 {
-        h.advance(Duration::from_millis(100));
-        if h.screen().contains("new answer") {
-            break;
+    assert!(h.screen().contains("first"));
+    for frame in 0..=10 {
+        let screen = h.screen();
+        let status = indicator::line(frame, false, 42000);
+        assert!(screen.contains(status.trim_start()), "{frame}: {screen}");
+        assert_eq!(screen.contains("new answer"), frame == 10);
+        if frame < 10 {
+            h.advance(indicator::TICK);
         }
     }
-    assert!(h.screen().contains("new answer"));
-    assert_eq!(h.now() - start, Duration::from_millis(300));
-    for _ in 0..7 {
-        let before = h.screen();
-        h.advance(Duration::from_millis(299));
-        assert_eq!(h.screen(), before);
-        h.advance(Duration::from_millis(1));
-        assert_ne!(h.screen(), before);
-    }
+    let mut child = Meta::new("alpha");
+    child.status = "idle".into();
+    child.marginal_input = 42000;
+    child.write(root.path());
+    h.advance(Duration::from_millis(999));
+    assert!(
+        h.screen()
+            .contains(indicator::line(19, false, 42000).trim_start())
+    );
+    h.advance(Duration::from_millis(1));
+    let stopped = h.screen();
+    assert!(stopped.contains("[~42k][⣿]"));
+    assert_eq!(h.next_timer(), Some(h.now() + SECOND));
+    h.advance(SECOND);
+    assert_eq!(h.screen(), stopped);
     assert_eq!(period(&mut h), Some(SLOW));
     assert_eq!(text(&h, b), original);
     assert_eq!(cursor(&h, b, w), at);
     keys(&mut h, "l");
     assert!(!h.screen().contains("new answer"));
     assert_eq!(h.next_timer(), Some(start + SLOW * 2));
+}
+
+#[test]
+fn parent_polls_do_not_refresh_the_hovered_session() {
+    let root = TempRoot::new("parent-clock");
+    let (mut h, _, _) = hovered(&root, &["first"]);
+    linked_session(&root, "running");
+    h.advance(SLOW);
+    assert_eq!(period(&mut h), Some(FAST));
+    let next = fixtures::message("next", "assistant", "parent must not fetch this");
+    fixtures::append(root.path(), "alpha", &[next]);
+    h.advance(FAST);
+    assert!(h.screen().contains("first"));
+    h.advance(FAST);
+    assert!(h.screen().contains("parent must not fetch this"));
 }
 
 #[test]
@@ -367,13 +392,17 @@ fn hover_clock_stops_on_focus_loss_and_close() {
     let other = h.split_window(w, Side::Below).unwrap();
     h.focus(other);
     h.open_text("elsewhere", "").unwrap();
-    h.advance(Duration::from_millis(300));
+    h.advance(indicator::TICK);
     assert!(!h.screen().contains("hover text"));
     assert_eq!(h.next_timer(), Some(start + SLOW));
     h.focus(w);
     keys(&mut h, "0");
     assert!(h.screen().contains("hover text"));
-    assert_eq!(h.next_timer(), Some(h.now() + Duration::from_millis(300)));
+    assert_eq!(h.next_timer(), Some(h.now() + indicator::TICK));
+    keys(&mut h, "l");
+    assert_eq!(h.next_timer(), Some(start + SLOW));
+    keys(&mut h, "0");
+    assert_eq!(h.next_timer(), Some(h.now() + indicator::TICK));
     assert!(h.kill(b));
     h.run_until_idle();
     assert_eq!(h.next_timer(), None);
