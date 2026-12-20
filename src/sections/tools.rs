@@ -28,8 +28,21 @@ impl ToolGroup {
         self.time = event.timestamp.or(self.time);
     }
 
-    fn stub(&self, zone: &TimeZone) -> String {
+    pub(crate) fn stub(&self, zone: &TimeZone) -> String {
         parse::tool_stub(self.calls, self.time, self.tokens, zone)
+    }
+
+    pub(crate) fn summary<T: std::borrow::Borrow<Event>>(events: &[T]) -> Self {
+        let mut group = Self {
+            id: 0,
+            calls: 0,
+            tokens: events[0].borrow().marginal_input(),
+            time: None,
+        };
+        for event in events {
+            group.record(event.borrow());
+        }
+        group
     }
 
     pub(crate) fn build(
@@ -39,15 +52,8 @@ impl ToolGroup {
         sections: &Sections,
     ) -> Self {
         let first = &events[0];
-        let mut group = Self {
-            id: sections.next + b.sections.len() as u64,
-            calls: 0,
-            tokens: first.marginal_input(),
-            time: None,
-        };
-        for e in events {
-            group.record(e);
-        }
+        let mut group = Self::summary(events);
+        group.id = sections.next + b.sections.len() as u64;
         let start = b.len();
         b.styled(&group.stub(zone), parse::face::STUB);
         let stub_end = b.len();

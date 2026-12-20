@@ -10,7 +10,7 @@ The keys are in [keys.md](keys.md).
 
 ## The session browser
 
-`\o` or `M-x orchid` shows `*orchid-sessions*` in this window, never a split, laid out as seek (a list browser for Emacs, also unpublished) lays it out: the title centred in `─`, the search line, the columns `LABEL`, `STATUS` and `UPDATED`, and a row per session, the one changed last first. It's 78 columns wide, or the window's width if that's less, and a row wider than the window wraps at a word, as Emacs with `global-visual-line-mode` wraps it.
+`\o` or `M-x orchid` shows `*orchid-sessions*` in this window, never a split, laid out as seek (a list browser for Emacs, also unpublished) lays it out: the title centred in `─`, the search line, the columns `LABEL`, `STATUS` and `UPDATED`, and a row per session, the one changed last first. It's at most 80 columns wide. Windows with at least 60 columns and 18 text rows show a live preview below the list: the selected session's last three entries, token count, activity indicator and workspace. Moving the selection switches the preview without opening a chat.
 
 - **LABEL** is the session's label or, if blank, its id.
 - **STATUS** is `ACTIVE` while a chat is open and `IDLE` otherwise. `•RUN` indicates a known running turn. Marks show `DEL` or `KILL`.

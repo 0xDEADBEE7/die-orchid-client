@@ -14,6 +14,7 @@
 //! the query and stop, `C-g` clears it.
 //!
 mod index;
+mod preview;
 use index::{Candidate, Index, refresh};
 
 use crate::cli::{Cmd, Outcome};
@@ -37,7 +38,7 @@ pub const MODE: &str = "orchid-session-browser-mode";
 /// The mode searching adds over it, whose keys come first.
 pub const SEARCH_MODE: &str = "orchid-session-browser-search";
 /// The widest a line is drawn, however wide the window (`orchid-session-browser--max-row-width`).
-pub const MAX_ROW_WIDTH: usize = 78;
+pub const MAX_ROW_WIDTH: usize = crate::parse::WIDTH;
 /// The title, centred in the title bar.
 const TITLE: &str = " Orchid Sessions ";
 
@@ -191,6 +192,7 @@ struct Browser {
     /// Whether a redraw is queued.
     pending: bool,
     index: Index,
+    preview: preview::Preview,
     unfiltered: Option<(usize, usize)>,
     opening: Option<Sub>,
     watch: Option<StatusWatch>,
@@ -283,7 +285,8 @@ impl Browser {
         if self.index.waiting(&self.query) {
             return Ok(self.kept());
         }
-        let (width, body) = size(ctx, buf);
+        let (width, height) = size(ctx, buf);
+        let body = preview::list_height((width, height));
         let rows = self.index.rows(&self.query);
         if let Some(on) = self.on.take()
             && rows.get(self.selected).is_none_or(|r| r.id != on)
@@ -312,10 +315,13 @@ impl Browser {
         if self.query.is_empty() {
             self.index.prefetch(ctx, buf, self.scroll + shown)?;
         }
-        let lines: Vec<Line> = lines
+        let mut lines: Vec<Line> = lines
             .into_iter()
             .map(|l| l.truncated(MAX_ROW_WIDTH))
             .collect();
+        let id = self.on.as_deref().filter(|_| body < height);
+        self.preview.select(ctx, buf, id)?;
+        self.preview.append(&mut lines, width, height);
         let (text, spans) = seek::join(&lines);
         let windows: Vec<WindowId> = ctx
             .window_list()
@@ -387,7 +393,7 @@ impl Browser {
 
 /// The width the browser is drawn at, at most [`MAX_ROW_WIDTH`], and the height rows go in: those
 /// of the window showing it, the focused one first (seek's `window-width` and
-/// `window-body-height`). Shown nowhere, it's drawn as if 78 wide and 24 high.
+/// `window-body-height`). Shown nowhere, it's drawn as if 80 wide and 24 high.
 fn size(ctx: &Ctx, buf: BufferId) -> (usize, usize) {
     let showing = |w: &WindowId| ctx.window_buffer(*w) == Some(buf);
     let w = ctx
@@ -503,7 +509,7 @@ fn change(ctx: &mut Ctx, args: &Args, f: impl FnOnce(&mut Browser, &mut Ctx, Buf
 /// Move the selection by `rows`, or by a page each.
 fn move_by(ctx: &mut Ctx, args: &Args, rows: isize, pages: bool) -> Result {
     change(ctx, args, |b, ctx, buf| {
-        let page = seek::visible(size(ctx, buf).1, seek::chrome(0));
+        let page = seek::visible(preview::list_height(size(ctx, buf)), seek::chrome(0));
         let by = if pages { rows * page as isize } else { rows };
         b.selected = b.selected.saturating_add_signed(by);
         b.on = None;
@@ -976,7 +982,7 @@ mod tests {
     }
 
     #[test]
-    fn no_line_is_wider_than_78_columns() {
+    fn no_line_is_wider_than_80_columns() {
         let now = Timestamp::now();
         let rows = [row(&"x".repeat(120))];
         let wide = "界".repeat(60);
@@ -994,9 +1000,9 @@ mod tests {
             .map(|l| l.truncated(MAX_ROW_WIDTH))
             .collect();
         for l in &cut {
-            assert!(width(&l.text) <= 78, "{}", l.text);
+            assert!(width(&l.text) <= 80, "{}", l.text);
         }
-        assert_eq!(cut[2].text, "界".repeat(39), "the query, cut");
+        assert_eq!(cut[2].text, "界".repeat(40), "the query, cut");
         assert_eq!(columns.len(), 50);
     }
 

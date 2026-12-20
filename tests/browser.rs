@@ -1,5 +1,5 @@
 //! The session browser in a harness with die-vim, on hand-written sessions under a temporary
-//! root, with orchid faked: seek's layout at 78 columns and in narrower windows, every key,
+//! root, with orchid faked: seek's layout at 80 columns and in narrower windows, every key,
 //! searching, the marks and their `yes`, the live redraws, opening and starting chats, and a
 //! restart.
 
@@ -98,7 +98,7 @@ fn row(label: &str, status: &str, updated: &str) -> String {
 }
 
 #[test]
-fn the_browser_draws_seeks_layout_at_78_columns_in_this_window() {
+fn the_browser_draws_seeks_layout_at_80_columns_in_this_window() {
     let root = TempRoot::new("browser-layout");
     let fake = FakeRunner::new();
     let (mut h, notes) = harness(&root, &fake);
@@ -117,15 +117,15 @@ fn the_browser_draws_seeks_layout_at_78_columns_in_this_window() {
     let buf = orchid(&mut h);
     assert_eq!(h.window_list().len(), 1, "never a split");
     assert_eq!(h.focused_buffer(), Some(buf));
-    let title = format!("{} Orchid Sessions {}", rule(30), rule(31));
+    let title = format!("{} Orchid Sessions {}", rule(31), rule(32));
     let header = row("LABEL", "STATUS", "UPDATED");
     let expected = [
         title.as_str(),
-        &rule(78),
+        &rule(80),
         "",
-        &rule(78),
+        &rule(80),
         &header,
-        &rule(78),
+        &rule(80),
         &row("beta", "IDLE•RUN", "just now"),
         &row("alpha-chat", "ACTIVE", "5 minutes ago"),
         &row("s-gamma", "IDLE", "3 hours ago"),
@@ -133,17 +133,21 @@ fn the_browser_draws_seeks_layout_at_78_columns_in_this_window() {
     ];
     let screen = lines(&mut h);
     assert_eq!(screen[..expected.len()], expected, "{}", screen.join("\n"));
-    assert!(screen[expected.len()..24].iter().all(String::is_empty));
+    assert!(screen[expected.len()..16].iter().all(String::is_empty));
+    assert_eq!(screen[16], rule(80));
+    assert!(screen[18].starts_with("[user]    [hello"));
+    assert!(screen[22].contains("[~63k]"));
+    assert!(screen[23].contains("  die  "));
     let faces = browser::faces(&mut h, buf).unwrap();
     let faces: Vec<(&str, &str)> = faces.iter().map(|(t, f)| (t.trim_end(), *f)).collect();
     assert_eq!(
-        faces,
+        faces[..12],
         [
             (title.as_str(), "bold"),
-            (&rule(78), "shadow"),
-            (&rule(78), "shadow"),
+            (&rule(80), "shadow"),
+            (&rule(80), "shadow"),
             (&header, "bold"),
-            (&rule(78), "shadow"),
+            (&rule(80), "shadow"),
             (&row("beta", "IDLE•RUN", "just now"), "highlight"),
             ("ACTIVE", face::BROWSER_ACTIVE),
             ("5 minutes ago", "shadow"),
@@ -155,7 +159,7 @@ fn the_browser_draws_seeks_layout_at_78_columns_in_this_window() {
     );
     // The selected row is padded to the width, and wholly highlight.
     let padded = browser::faces(&mut h, buf).unwrap()[5].0.clone();
-    assert_eq!(padded.chars().count(), 78);
+    assert_eq!(padded.chars().count(), 80);
     let t = h.text(buf).unwrap();
     let s = t.settings();
     assert!(s.read_only && !s.cursor_visible && s.wrap == Wrap::Word);
@@ -269,21 +273,21 @@ fn j_k_p_and_the_pages_move_the_selection_and_scroll() {
     assert_eq!(at(&mut h), "session-00");
     keys(&mut h, "k");
     assert_eq!(at(&mut h), "session-00", "no further than the first");
-    // A page is the rows a 24-row window shows under seek's 6 lines of chrome: 18.
+    // A page leaves room for the preview.
     keys(&mut h, "jJ");
-    assert_eq!(at(&mut h), "session-19");
+    assert_eq!(at(&mut h), "session-11");
     let screen = lines(&mut h);
     assert!(screen[6].starts_with("session-02"), "{}", screen.join("\n"));
-    assert!(screen[23].starts_with("session-19"));
-    keys(&mut h, "J");
+    assert!(screen[15].starts_with("session-11"));
+    keys(&mut h, "JJ");
     assert_eq!(at(&mut h), "session-24", "no further than the last");
     keys(&mut h, "K");
-    assert_eq!(at(&mut h), "session-06");
+    assert_eq!(at(&mut h), "session-14");
     assert!(
-        lines(&mut h)[6].starts_with("session-06"),
+        lines(&mut h)[6].starts_with("session-14"),
         "scrolled up to it"
     );
-    keys(&mut h, "K");
+    keys(&mut h, "KK");
     assert_eq!(at(&mut h), "session-00");
 }
 
@@ -430,7 +434,7 @@ fn search_filters_chars_in_order_and_keeps_or_clears_its_query() {
     let buf = orchid(&mut h);
     keys(&mut h, "/");
     let faces = browser::faces(&mut h, buf).unwrap();
-    assert_eq!(faces[2], (" ".repeat(78), seek::face::SEARCH));
+    assert_eq!(faces[2], (" ".repeat(80), seek::face::SEARCH));
     // Every printable key is the query's, `j` too.
     keys(&mut h, "dvp");
     let screen = lines(&mut h);
@@ -485,6 +489,51 @@ fn search_filters_chars_in_order_and_keeps_or_clears_its_query() {
 }
 
 #[test]
+fn preview_follows_the_selected_session_without_opening_a_chat() {
+    use die_orchid_client::fixtures::{tool_call, tool_result};
+    use die_orchid_client::poll::FAST;
+    let root = TempRoot::new("preview");
+    let fake = FakeRunner::new();
+    let (mut h, _) = harness(&root, &fake);
+    session(&root, "a", Some("first"), "idle", 1);
+    let mut b = session(&root, "b", Some("second"), "running", 2);
+    append(
+        root.path(),
+        "b",
+        &[
+            tool_call("e2", "call", "bash", json!({"cmd":"pwd"})),
+            tool_result("e3", "call", json!("output")),
+        ],
+    );
+    let buf = orchid(&mut h);
+    keys(&mut h, "j");
+    h.run_until_idle();
+    assert!(lines(&mut h)[19].starts_with("[tool]"));
+    append(
+        root.path(),
+        "b",
+        &[message("e4", "assistant", "live answer")],
+    );
+    h.advance(FAST);
+    h.run_until_idle();
+    let screen = lines(&mut h);
+    assert!(screen[18].contains("hello"));
+    assert!(screen[19].contains("[1]"));
+    assert!(screen[20].contains("live answer"));
+    assert!(!screen[22].ends_with("[⣿]"));
+    b.status = "idle".into();
+    b.write(root.path());
+    h.advance(FAST);
+    h.run_until_idle();
+    assert!(lines(&mut h)[22].ends_with("[⣿]"));
+    keys(&mut h, "k");
+    h.run_until_idle();
+    assert!(!h.screen().contains("live answer"));
+    assert_eq!(h.focused_buffer(), Some(buf));
+    assert_eq!(fake.calls().len(), 1);
+}
+
+#[test]
 fn a_status_that_changes_redraws_it_while_it_lives() {
     let root = TempRoot::new("browser-live");
     let (mut h, notes) = harness(&root, &FakeRunner::new());
@@ -492,7 +541,7 @@ fn a_status_that_changes_redraws_it_while_it_lives() {
     let mut b = session(&root, "s-b", Some("b"), "idle", 2);
     let buf = orchid(&mut h);
     let period = |h: &mut Harness| h.with_ext(|o: &mut Orchid, _| o.poll.period()).unwrap();
-    assert_eq!(period(&mut h), None);
+    assert_eq!(period(&mut h), Some(SLOW));
     keys(&mut h, "j");
     assert!(selected(&mut h, buf).starts_with('b'));
     // External activity only changes the snapshot on refresh.
@@ -580,7 +629,7 @@ fn a_narrower_window_draws_it_narrower_and_a_short_one_scrolls() {
     let screen = lines(&mut h);
     assert_eq!(
         screen[0],
-        format!("{} Orchid Sessions {}", rule(30), rule(31))
+        format!("{} Orchid Sessions {}", rule(31), rule(32))
     );
     assert!(screen[9].starts_with("four"), "{}", screen.join("\n"));
     keys(&mut h, "jjjj");
@@ -727,7 +776,7 @@ fn a_restart_brings_it_back_working_with_its_query_selection_and_marks() {
     keys(&mut again, "<CR>djjk");
     assert!(selected(&mut again, buf2).starts_with("beta"));
     let poll = again.with_ext(|o: &mut Orchid, _| o.poll.period()).unwrap();
-    assert_eq!(poll, None);
+    assert_eq!(poll, Some(SLOW));
     let s = again.text(buf2).unwrap().settings();
     assert!(s.read_only && !s.cursor_visible);
 }
