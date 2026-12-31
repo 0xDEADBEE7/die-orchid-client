@@ -150,7 +150,7 @@ impl Preview {
         Ok(())
     }
 
-    pub(crate) fn hint(&self, width: usize) -> Option<die_core::Styled> {
+    pub(crate) fn hint(&self, width: usize, parent: bool) -> Option<die_core::Styled> {
         let tail = self.tail.as_ref()?;
         let status = indicator::line(self.frame, !tail.running, tail.tokens);
         let status = status.trim_start();
@@ -160,11 +160,23 @@ impl Preview {
             .map(str::trim)
             .filter(|s| !s.is_empty());
         let label = single_line(label.unwrap_or(&tail.workspace));
+        let room = width.checked_sub(parse::width(status) + 6)?;
+        if !parent {
+            let (stub, cols) = match tail.lines.last() {
+                Some(entry) => {
+                    let cols = room.checked_sub(6)?;
+                    let kind = parse::truncate_width(entry.kind, cols.checked_sub(1)?, "");
+                    (format!("[{kind}]    "), cols - parse::width(&kind))
+                }
+                None => (String::new(), room),
+            };
+            let title = parse::pad(&parse::truncate_width(&label, cols, ""), cols);
+            return Some(white_hint(format!("{stub}[{title}]    {status}")));
+        }
         let label_field = |available: usize| {
             let cols = available.min(13);
             parse::pad(&parse::truncate_width(&label, cols, ""), cols)
         };
-        let room = width.checked_sub(parse::width(status) + 6)?;
         let Some(entry) = tail.lines.last() else {
             let name = label_field(room);
             let gap = width - parse::width(status) - parse::width(&name) - 2;

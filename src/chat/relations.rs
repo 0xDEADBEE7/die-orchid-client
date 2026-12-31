@@ -38,6 +38,10 @@ impl Links {
         self.ids.is_empty()
     }
 
+    fn is_parent(&self, id: &str) -> bool {
+        self.symbols.starts_with('^') && self.id(0) == Some(id)
+    }
+
     fn id(&self, column: usize) -> Option<&str> {
         self.ids
             .iter()
@@ -217,7 +221,7 @@ impl Live {
         if let Some(start) = r.at.pos(t)
             && let Some(at) = start.checked_sub(1)
             && t.line_start(t.line_of(at)) == at
-            && let Some(hint) = r.preview.hint(width)
+            && let Some(hint) = r.preview.hint(width, r.links.is_parent(&r.preview.id))
         {
             r.hint = Some(t.decorate(at..start, Deco::Virtual(hint))?);
         }

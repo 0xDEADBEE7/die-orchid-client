@@ -505,6 +505,14 @@ fn linked_external_turn_restarts_when_running_metadata_arrives_late() {
 }
 
 fn hovered(root: &TempRoot, entries: &[&str]) -> (Harness, BufferId, WindowId) {
+    hover_relative(root, entries, false)
+}
+
+fn hover_relative(
+    root: &TempRoot,
+    entries: &[&str],
+    parent: bool,
+) -> (Harness, BufferId, WindowId) {
     let mut h = harness(root, &FakeRunner::new());
     let mut child = Meta::new("alpha");
     child.label = None;
@@ -518,9 +526,18 @@ fn hovered(root: &TempRoot, entries: &[&str]) -> (Harness, BufferId, WindowId) {
     }
     let (b, w) = opened(&mut h, root, meta("idle"), &[]);
     keys(&mut h, "idraft<Esc>");
-    linked_session(root, "idle");
+    if parent {
+        let mut m: serde_json::Value = serde_json::from_str(&meta("idle").json()).unwrap();
+        m["parent"] = json!("alpha");
+        std::fs::write(store::metadata_path(root.path(), ID), m.to_string()).unwrap();
+    } else {
+        linked_session(root, "idle");
+    }
     h.advance(SLOW);
-    let at = text(&h, b).find("\n.").unwrap() + 1;
+    let at = text(&h, b)
+        .find(if parent { "\n^" } else { "\n." })
+        .unwrap()
+        + 1;
     h.text_mut(b).unwrap().set_cursor(w, at);
     keys(&mut h, "0");
     h.run_until_idle();
@@ -534,14 +551,14 @@ fn hover_reads_each_second_and_animates_locally_without_speeding_up_idle_chat() 
     let original = text(&h, b);
     let at = cursor(&h, b, w);
     let start = h.now();
-    let next = fixtures::message("next", "assistant", "new answer");
+    let next = fixtures::failure("next", "new answer");
     fixtures::append(root.path(), "alpha", &[next]);
-    assert!(h.screen().contains("first"));
+    assert!(h.screen().contains("[agnt]    [orchids"));
     for frame in 0..=10 {
         let screen = h.screen();
         let status = indicator::line(frame, false, 42000);
         assert!(screen.contains(status.trim_start()), "{frame}: {screen}");
-        assert_eq!(screen.contains("new answer"), frame == 10);
+        assert_eq!(screen.contains("[fail]"), frame == 10);
         if frame < 10 {
             h.advance(indicator::TICK);
         }
@@ -565,7 +582,7 @@ fn hover_reads_each_second_and_animates_locally_without_speeding_up_idle_chat() 
     assert_eq!(text(&h, b), original);
     assert_eq!(cursor(&h, b, w), at);
     keys(&mut h, "l");
-    assert!(!h.screen().contains("new answer"));
+    assert!(!h.screen().contains("[fail]"));
     assert_eq!(h.next_timer(), Some(start + SLOW * 2));
 }
 
@@ -576,19 +593,19 @@ fn parent_polls_do_not_refresh_the_hovered_session() {
     linked_session(&root, "running");
     h.advance(SLOW);
     assert_eq!(period(&mut h), Some(FAST));
-    let next = fixtures::message("next", "assistant", "parent must not fetch this");
+    let next = fixtures::failure("next", "parent must not fetch this");
     fixtures::append(root.path(), "alpha", &[next]);
     h.advance(FAST);
-    assert!(h.screen().contains("first"));
+    assert!(h.screen().contains("[agnt]    [orchids"));
     h.advance(FAST);
-    assert!(h.screen().contains("parent must not fetch this"));
+    assert!(h.screen().contains("[fail]"));
 }
 
 #[test]
 fn archived_parent_dismisses_hover_and_cannot_restart_it() {
     let root = TempRoot::new("hover-archive");
     let (mut h, _, _) = hovered(&root, &["active child"]);
-    assert!(h.screen().contains("active child"));
+    assert!(h.screen().contains("[agnt]    [orchids"));
     std::fs::rename(
         store::session_dir(root.path(), ID),
         root.path().join("archived"),
@@ -597,11 +614,11 @@ fn archived_parent_dismisses_hover_and_cannot_restart_it() {
     h.advance(SLOW);
     let screen = h.screen();
     assert!(screen.contains("stopped following it"), "{screen}");
-    assert!(!screen.contains("active child"));
+    assert!(!screen.contains("[agnt]    [orchids"));
     assert_eq!(h.next_timer(), None);
     keys(&mut h, "l0");
     h.advance(SECOND);
-    assert!(!h.screen().contains("active child"));
+    assert!(!h.screen().contains("[agnt]    [orchids"));
     assert_eq!(h.next_timer(), None);
 }
 
@@ -613,10 +630,10 @@ fn hover_follows_focus_between_splits_of_the_same_chat() {
     let other = h.split_window(w, Side::Below).unwrap();
     h.focus(w);
     h.text_mut(b).unwrap().set_cursor(other, 0);
-    assert!(h.screen().contains("active child"));
+    assert!(h.screen().contains("[agnt]    [orchids"));
     h.focus(other);
     h.advance(indicator::TICK);
-    assert!(!h.screen().contains("active child"));
+    assert!(!h.screen().contains("[agnt]    [orchids"));
     assert_eq!(h.next_timer(), Some(start + SLOW));
 }
 
@@ -624,8 +641,12 @@ fn hover_follows_focus_between_splits_of_the_same_chat() {
 fn stopped_hover_tracks_split_focus_without_redrawing_or_reading_early() {
     let root = TempRoot::new("stopped-split");
     let (mut h, b, w) = hovered(&root, &["first child"]);
-    Meta::new("alpha").write(root.path());
-    Meta::new("bravo").write(root.path());
+    let mut alpha = Meta::new("alpha");
+    alpha.label = Some("first child".into());
+    alpha.write(root.path());
+    let mut bravo = Meta::new("bravo");
+    bravo.label = Some("second child".into());
+    bravo.write(root.path());
     let message = fixtures::message("b", "assistant", "second child");
     fixtures::append(root.path(), "bravo", &[message]);
     let mut m: serde_json::Value = serde_json::from_str(&meta("idle").json()).unwrap();
@@ -640,7 +661,7 @@ fn stopped_hover_tracks_split_focus_without_redrawing_or_reading_early() {
     assert!(h.screen().contains("first child"));
     h.focus(other);
     h.advance(indicator::TICK);
-    assert!(h.screen().contains("second child"));
+    assert!(h.screen().contains("[agnt]    [second child"));
     assert!(!h.screen().contains("first child"));
     let hint = |h: &Harness| {
         h.text(b)
@@ -650,17 +671,17 @@ fn stopped_hover_tracks_split_focus_without_redrawing_or_reading_early() {
             .unwrap()
     };
     let before = hint(&h);
-    let message = fixtures::message("c", "assistant", "new result");
+    let message = fixtures::failure("c", "new result");
     fixtures::append(root.path(), "bravo", &[message]);
     h.advance(Duration::from_millis(999));
     assert_eq!(hint(&h), before);
-    assert!(h.screen().contains("second child"));
+    assert!(h.screen().contains("[agnt]    [second child"));
     h.advance(Duration::from_millis(1));
-    assert!(h.screen().contains("new result"));
+    assert!(h.screen().contains("[fail]    [second child"));
     h.text_mut(b).unwrap().set_cursor(w, 0);
     h.focus(w);
     h.advance(indicator::TICK);
-    assert!(!h.screen().contains("new result"));
+    assert!(!h.screen().contains("[fail]    [second child"));
     assert_eq!(h.next_timer(), Some(start + SLOW));
 }
 
@@ -680,11 +701,11 @@ fn switching_splits_loads_the_new_target_on_the_next_frame() {
     h.focus(w);
     let target = original.find("\n: .").unwrap() + 3;
     h.text_mut(b).unwrap().set_cursor(other, target);
-    assert!(h.screen().contains("active child"));
+    assert!(h.screen().contains("[agnt]    [orchids"));
     h.focus(other);
     h.advance(indicator::TICK);
-    assert!(h.screen().contains("other child"));
-    assert!(!h.screen().contains("active child"));
+    assert!(h.screen().contains("[agnt]    [default-die"));
+    assert!(!h.screen().contains("[agnt]    [orchids"));
     assert_eq!(h.next_timer(), Some(h.now() + indicator::TICK));
     assert_eq!(text(&h, b), original);
 }
@@ -698,11 +719,11 @@ fn hover_clock_stops_on_focus_loss_and_close() {
     h.focus(other);
     h.open_text("elsewhere", "").unwrap();
     h.advance(indicator::TICK);
-    assert!(!h.screen().contains("hover text"));
+    assert!(!h.screen().contains("[agnt]    [orchids"));
     assert_eq!(h.next_timer(), Some(start + SLOW));
     h.focus(w);
     keys(&mut h, "0");
-    assert!(h.screen().contains("hover text"));
+    assert!(h.screen().contains("[agnt]    [orchids"));
     assert_eq!(h.next_timer(), Some(h.now() + indicator::TICK));
     keys(&mut h, "l");
     assert_eq!(h.next_timer(), Some(start + SLOW));
@@ -720,28 +741,38 @@ fn hover_shows_only_latest_stub_and_live_child_status() {
         &root,
         &["stale", "first update", "second update", "third update"],
     );
+    let latest = fixtures::tool_call("latest", "c", "bash", json!({"cmd": "third update"}));
+    fixtures::append(root.path(), "alpha", &[latest]);
+    h.advance(SECOND);
     let screen = h.screen();
-    let row = screen.lines().find(|s| s.contains("third update")).unwrap();
-    assert!(
-        row.starts_with("[orchids      ]    [agnt][third update"),
-        "{row}"
-    );
+    let row = screen.lines().find(|s| s.contains("[bash]")).unwrap();
+    assert!(row.starts_with("[bash]    [orchids"), "{row}");
+    assert!(!screen.contains("third update"));
     assert!(row.contains("]    [~42k]["), "{row}");
     assert_eq!(parse::width(row), 80);
     assert!(!screen.contains("first update") && !screen.contains("second update"));
     assert!(!screen.contains("11:16:46"));
     assert!(!screen.contains("stale"));
     assert!(!screen.contains("[~42k][⣿]"));
-    let first = assert_white_hover(&mut h, "third update");
+    let first = assert_white_hover(&mut h, "[bash]    [orchids");
     h.advance(SLOW);
     h.run_until_idle();
-    let running = assert_white_hover(&mut h, "third update");
+    let running = assert_white_hover(&mut h, "[bash]    [orchids");
     assert_ne!(first, running);
     assert!(running.contains("[~42k][") && !running.ends_with("[⣿]"));
-    stop_hovered_child(&root, &mut h);
-    assert!(assert_white_hover(&mut h, "third update").ends_with("[~42k][⣿]"));
+    let mut child = Meta::new("alpha");
+    child.label = Some("Inspect the 界面 layout".into());
+    child.marginal_input = 18000;
+    child.write(root.path());
+    h.advance(SLOW);
+    h.run_until_idle();
+    let stopped = assert_white_hover(&mut h, "[bash]");
+    assert_eq!(
+        stopped,
+        format!("[bash]    [Inspect the 界面 layout{:32}]    [~18k][⣿]", "")
+    );
     keys(&mut h, "l");
-    assert!(!h.screen().contains("orchids"));
+    assert!(!h.screen().contains("Inspect the 界面 layout"));
     assert_eq!(input(&h, b), "draft");
 }
 
@@ -760,9 +791,9 @@ fn hover_without_entries_is_all_white_running_and_stopped() {
     let root = TempRoot::new("hover-empty");
     let (mut h, _, _) = hovered(&root, &[]);
     let suffix = |h: &mut Harness| {
-        let row = assert_white_hover(h, "[orchids      ]");
+        let row = assert_white_hover(h, "[orchids");
         let (label, status) = row.split_once("[~42k]").unwrap();
-        assert_eq!(label.trim_end(), "[orchids      ]");
+        assert_eq!(label, format!("[{:<65}]    ", "orchids"));
         status.to_owned()
     };
     let running = suffix(&mut h);
@@ -775,7 +806,7 @@ fn hover_without_entries_is_all_white_running_and_stopped() {
 #[test]
 fn hover_uses_session_label_and_latest_tool_or_child() {
     let root = TempRoot::new("hover-tool");
-    let (mut h, b, _) = hovered(&root, &["old"]);
+    let (mut h, b, _) = hover_relative(&root, &["old"], true);
     let original = text(&h, b);
     let mut child = Meta::new("alpha");
     child.label = Some("session label excess".into());
@@ -852,7 +883,7 @@ fn hover_stop_and_failure_stubs_are_white_but_transcript_stubs_are_red() {
 #[test]
 fn hover_keeps_status_aligned_across_tab_refresh_and_resize() {
     let root = TempRoot::new("hover-tabs");
-    let (mut h, b, _) = hovered(&root, &["old"]);
+    let (mut h, b, _) = hover_relative(&root, &["old"], true);
     let original = text(&h, b);
     let refresh = |h: &mut Harness, id: &str, cmd: &str| {
         let call = fixtures::tool_call(id, id, "bash", json!({"cmd": cmd}));
@@ -883,7 +914,7 @@ fn hover_keeps_status_aligned_across_tab_refresh_and_resize() {
 #[test]
 fn hover_refresh_uses_transcript_tool_labels_and_path_suffixes() {
     let root = TempRoot::new("hover-calls");
-    let (mut h, b, _) = hovered(&root, &["old"]);
+    let (mut h, b, _) = hover_relative(&root, &["old"], true);
     let original = text(&h, b);
     let path = format!("/project/{}/src/file.rs", "directory/".repeat(10));
     let cases = [
@@ -925,18 +956,21 @@ fn hover_refresh_uses_transcript_tool_labels_and_path_suffixes() {
 #[test]
 fn resizing_cached_hover_does_not_move_parent_rows() {
     let root = TempRoot::new("resize-links");
-    let (mut h, b, w) = hovered(
-        &root,
-        &["long entry with many words to fill the entire preview row"],
-    );
+    let (mut h, b, w) = hovered(&root, &["not the title"]);
     let original = text(&h, b);
     let at = cursor(&h, b, w);
+    let mut child = Meta::new("alpha");
+    child.label = Some("long entry with many words to fill the entire preview row".into());
+    child.status = "running".into();
+    child.marginal_input = 42000;
+    child.write(root.path());
+    h.advance(SECOND);
     assert!(h.screen().contains("long entry"));
     h.set_window_size(34, 40);
     let small = h.screen();
     let hint = small.lines().find(|s| s.contains("long")).unwrap();
     assert_eq!(parse::width(hint), 34, "{small}");
-    assert!(hint.contains("    [agnt][long]    [~42k]["), "{small}");
+    assert!(hint.contains("[agnt]    [long entr]    [~42k]["), "{small}");
     assert_eq!(cursor(&h, b, w), at);
     assert_eq!(text(&h, b), original);
     keys(&mut h, "l");
@@ -998,7 +1032,7 @@ fn hover_follows_the_child_across_status_groups() {
     assert!(!h.screen().contains("preview of"));
     keys(&mut h, "l");
     h.run_until_idle();
-    assert!(h.screen().contains("preview of alpha"));
+    assert!(h.screen().contains("[agnt]    [default-die"));
     assert_eq!(text(&h, b), original);
     write("running", "idle");
     h.advance(FAST);
@@ -1010,7 +1044,7 @@ fn hover_follows_the_child_across_status_groups() {
     status(&mut h, "^ : ..", false);
     let screen = text(&h, b);
     assert_eq!(cursor(&h, b, w), screen.find("^ : ..").unwrap() + 4);
-    assert!(h.screen().contains("preview of alpha"));
+    assert!(h.screen().contains("[agnt]    [default-die"));
     assert!(!screen.contains("preview of"));
     assert!(keys(&mut h, "<CR>").is_empty());
     assert_ne!(h.focused_buffer(), Some(b));
