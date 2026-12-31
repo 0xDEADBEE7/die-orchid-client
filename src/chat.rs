@@ -44,7 +44,7 @@ use crate::indicator::{self, Indicator};
 use crate::parse::{self, Section, WIDTH};
 use crate::poll::{self, Polling};
 use crate::sections::{self, Anchor, Build, Key, Mark, Sections, Toggled, ToolGroup};
-use crate::store::{self, Event, Metadata, Restored, Tail};
+use crate::store::{self, Event, EventKind, Metadata, Restored, Tail};
 use crate::{Kind, Options, Orchid, face, log};
 use die_core::session::{Value, json};
 use die_core::{
@@ -172,6 +172,12 @@ impl Pending {
     }
 }
 
+enum ChildWake {
+    None,
+    Fresh,
+    NeedsActivity,
+}
+
 /// A chat's state (Emacs's buffer-local `orchid-chat--*` and `orchid-processing--*`).
 struct Live {
     env: Env,
@@ -199,6 +205,7 @@ struct Live {
     running_separator: Option<DecorationId>,
     /// A new user stub is in place, but its running indicator has not started.
     awaiting_indicator: bool,
+    child_wake: ChildWake,
     polling: Option<Polling>,
     /// Sends out.
     sending: usize,
@@ -230,6 +237,7 @@ impl Live {
             indicator: None,
             running_separator: None,
             awaiting_indicator: false,
+            child_wake: ChildWake::None,
             polling: None,
             sending: 0,
             sent: VecDeque::new(),
@@ -448,6 +456,7 @@ impl Live {
         b.styled(&separator(self.label().as_deref()), face::SEPARATOR)
             .push("\n");
         self.above_input(ctx, b, Some(under))?;
+        self.child_wake = ChildWake::None;
         self.awaiting_indicator = true;
         Ok(())
     }
@@ -490,6 +499,7 @@ impl Live {
         ind.timer = Some(ctx.every(indicator::TICK, tick));
         self.indicator = Some(ind);
         self.awaiting_indicator = false;
+        self.child_wake = ChildWake::None;
         Ok(())
     }
 
@@ -499,8 +509,9 @@ impl Live {
         };
         let links = Links::from_meta(meta);
         // Running metadata alone does not make a completed row belong to the next turn.
-        let start = self.awaiting_indicator
-            && (meta.status.is_running() || (self.sending > 0 && !links.is_empty()));
+        let fresh = matches!(self.child_wake, ChildWake::Fresh);
+        let start = (self.awaiting_indicator || fresh) && meta.status.is_running()
+            || (self.awaiting_indicator && self.sending > 0 && !links.is_empty());
         if start || !links.is_empty() {
             self.show_indicator(ctx, !start)?;
         }
@@ -637,10 +648,14 @@ impl Live {
                 None
             }
         };
+        let idle = status.is_some_and(|s| !s.is_running());
+        // After an intervening idle poll, metadata alone can't distinguish context-only reports.
+        if idle && matches!(self.child_wake, ChildWake::Fresh) {
+            self.child_wake = ChildWake::NeedsActivity;
+        }
         self.read_events(ctx)?;
         self.sync_status(ctx)?;
         self.hover(ctx, false)?;
-        let idle = status.is_some_and(|s| !s.is_running());
         if idle && self.sending == 0 && self.indicator.is_some() {
             self.finish(ctx)?;
         }
@@ -726,6 +741,19 @@ impl Live {
         }
         if !parse::shows(&event, false) {
             return Ok(());
+        }
+        // Only inline child reports and assistant replies reach here as messages.
+        let report = matches!(&event.kind, EventKind::Message { role, .. } if role == "user");
+        let resumed = matches!(self.child_wake, ChildWake::NeedsActivity)
+            && self.meta.as_ref().is_some_and(|m| m.status.is_running())
+            && matches!(
+                event.kind,
+                EventKind::Message { .. }
+                    | EventKind::ToolCall { .. }
+                    | EventKind::ToolResult { .. }
+            );
+        if self.indicator.is_none() && (report || resumed) {
+            self.child_wake = ChildWake::Fresh;
         }
         self.seen.extend(event.event_id.clone());
         let event = Rc::new(event);

@@ -320,6 +320,87 @@ fn child_notifications_stream_inline_and_reopen_without_turn_boundaries() {
 }
 
 #[test]
+fn idle_child_report_does_not_arm_a_later_metadata_only_turn() {
+    let root = TempRoot::new("idle-report");
+    let mut h = harness(&root, &FakeRunner::new());
+    let (b, _) = opened(&mut h, &root, meta("idle"), &[child_notice("old", "past")]);
+    fixtures::append(root.path(), ID, &[child_notice("c", "context only")]);
+    h.advance(SLOW);
+    h.advance(SLOW);
+    let idle = text(&h, b);
+    assert!(idle.contains("context only"));
+    meta("running").write(root.path());
+    h.advance(SLOW);
+    h.advance(indicator::TICK);
+    assert_eq!(text(&h, b), idle);
+    assert_status_colors(&mut h, "[~63k][⣿]", false);
+}
+
+#[test]
+fn running_before_child_report_waits_for_the_new_notice() {
+    let root = TempRoot::new("child-running-first");
+    let mut h = harness(&root, &FakeRunner::new());
+    let (b, _) = opened(&mut h, &root, meta("idle"), &[child_notice("old", "past")]);
+    linked_session(&root, "running");
+    h.advance(SLOW);
+    assert_status_colors(&mut h, "[~63k][⣿]", false);
+    fixtures::append(root.path(), ID, &[child_notice("c", "wake")]);
+    h.advance(FAST);
+    let first = text(&h, b);
+    assert!(first.contains("wake"));
+    h.advance(indicator::TICK);
+    assert_ne!(text(&h, b), first);
+    linked_session(&root, "idle");
+    h.advance(FAST);
+    assert_status_colors(&mut h, "[~63k][94%][⣿]", false);
+}
+
+#[test]
+fn child_wakes_idle_parent_only_when_running_is_confirmed() {
+    for idle_polls in [0, 1, 4] {
+        let root = TempRoot::new("child-wake");
+        let mut h = harness(&root, &FakeRunner::new());
+        let (b, _) = opened(&mut h, &root, meta("idle"), &[child_notice("old", "past")]);
+        linked_session(&root, "idle");
+        fixtures::append(root.path(), ID, &[child_notice("c", "wake")]);
+        for _ in 0..idle_polls {
+            h.advance(SLOW);
+            assert_status_colors(&mut h, "[~63k][⣿]", false);
+        }
+        if idle_polls > 0 {
+            h.open_text("other", "").unwrap();
+        }
+        linked_session(&root, "running");
+        h.advance(SLOW);
+        fixtures::append(
+            root.path(),
+            ID,
+            &[fixtures::message("a", "assistant", "reply")],
+        );
+        h.advance(FAST);
+        if idle_polls > 0 {
+            chat::open(&mut h, ID).unwrap();
+            assert_eq!(h.focused_buffer(), Some(b));
+        }
+        h.advance(indicator::TICK);
+        let first = text(&h, b);
+        assert!(first.contains("reply"));
+        h.advance(indicator::TICK);
+        let live = text(&h, b);
+        assert_ne!(first, live);
+        let row = live.lines().find(|l| l.contains("[~63k][94%]")).unwrap();
+        let y = assert_status_colors(&mut h, row, true);
+        assert_status_separator_colors(&mut h, y, true);
+        linked_session(&root, "idle");
+        h.advance(FAST);
+        let y = assert_status_colors(&mut h, "[~63k][94%][⣿]", false);
+        assert_status_separator_colors(&mut h, y, false);
+        assert_eq!(period(&mut h), Some(SLOW));
+        assert!(h.take_errors().is_empty());
+    }
+}
+
+#[test]
 fn unlinked_external_turn_gets_a_status_when_running_metadata_arrives_late() {
     let root = TempRoot::new("late-running-unlinked");
     let mut h = harness(&root, &FakeRunner::new());
