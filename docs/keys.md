@@ -29,7 +29,7 @@ In normal state, as Evil has its keys:
 
 | Key | State | What it does |
 |---|---|---|
-| `RET` | normal, insert | On a relationship symbol, open that session. Elsewhere in normal state, move to the next line's first non-blank. In insert state, send trimmed input (empty sends nothing) or insert a newline above the input. |
+| `RET` | normal, insert | On a relationship symbol, open that session. In normal state, `RET` on a rendered Markdown link opens an existing local file (`/absolute/path` or `file:///absolute/path`, `%20` for spaces); `C-o` returns. Elsewhere in normal state, move to the next line's first non-blank. In insert state, send trimmed input (empty sends nothing) or insert a newline above the input. |
 | `S-RET` | normal, insert | A newline. |
 | `TAB` | normal, insert | On a stub or its detail, expand or collapse it; a reply's or a tool call's detail is made the first time, and a result's files are sections of their own inside it. In your input, a tab, which in insert state is part of what `.` puts in again. Anywhere else it says what it's for. |
 | `\m` | normal | With the [Markdown feature](install.md#optional-message-markdown), toggle rendered (default) and raw messages in this chat. |

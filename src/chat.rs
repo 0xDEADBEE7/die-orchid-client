@@ -1219,6 +1219,10 @@ fn start(
     ctx.enable_mode::<Chat>(buf)?;
     ctx.with_mode::<Chat, _>(buf, |c, ctx| {
         let mut live = Box::new(Live::new(env, buf));
+        #[cfg(feature = "markdown")]
+        {
+            live.sections.markdown_link = ctx.face_style(die_markdown::plan::LINK).is_some();
+        }
         let r = f(&mut live, ctx);
         c.0 = Some(live);
         r
@@ -1782,6 +1786,12 @@ pub(crate) fn register(reg: &mut Registry) {
         "Open the parent or child under the cursor.",
         |ctx, a| {
             let (buf, w) = target(ctx, a)?;
+            #[cfg(feature = "markdown")]
+            if let Some(w) = w
+                && sections::markdown::follow(ctx, buf, w)?
+            {
+                return Ok(());
+            }
             match with_chat(ctx, buf, |c, ctx| Ok(c.relative(ctx, w)))? {
                 Some(id) => open(ctx, &id),
                 None => ctx.run("vim-next-line-first-non-blank", a),

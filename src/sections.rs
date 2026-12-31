@@ -15,7 +15,7 @@
 //! place goes back to the same text ([`Sections::anchor`], [`Sections::resolve`]).
 
 #[cfg(feature = "markdown")]
-mod markdown;
+pub(crate) mod markdown;
 mod tools;
 pub(crate) use tools::ToolGroup;
 
@@ -316,6 +316,8 @@ struct Entry {
 pub struct Sections {
     #[cfg(feature = "markdown")]
     raw: bool,
+    #[cfg(feature = "markdown")]
+    pub(crate) markdown_link: bool,
     by_id: HashMap<u64, Entry>,
     next: u64,
     by_key: HashMap<Key, u64>,
@@ -465,7 +467,10 @@ impl Sections {
         }
         #[cfg(feature = "markdown")]
         if !self.raw {
-            self.by_id.get_mut(&id).unwrap().render(t)?;
+            self.by_id
+                .get_mut(&id)
+                .unwrap()
+                .render(t, self.markdown_link)?;
         }
         Ok(Some(Toggled::Expanded))
     }

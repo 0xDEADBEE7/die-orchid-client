@@ -369,6 +369,105 @@ fn markdown_leader_toggles_the_current_chat_in_place() {
     assert_eq!(rows(&mut h), collapsed);
 }
 
+#[cfg(feature = "markdown")]
+#[test]
+fn markdown_links_open_only_on_rendered_labels() {
+    for prefix in ["", "file://"] {
+        let root = TempRoot::new("local-link");
+        let path = root.path().join("test link.md");
+        std::fs::write(&path, "fixture").unwrap();
+        let dest = format!("{prefix}{}", path.display()).replace(' ', "%20");
+        let body = format!("前 [é中z]({dest})\n`[code]({dest})`\nend");
+        let events = [fixtures::message("a", "assistant", &body)];
+        let (mut h, b, w) = opened(&root, &FakeRunner::new(), &events);
+        on(&mut h, b, w, "[agnt]", 0);
+        assert!(keys(&mut h, r"<Tab><Tab><Tab>\m").is_empty());
+        let source = text(&h, b);
+        let label = source.rfind("é中z").unwrap();
+        h.text_mut(b).unwrap().set_cursor(w, label);
+        assert!(keys(&mut h, "<CR>").is_empty());
+        assert_eq!(h.focused_buffer(), Some(b));
+        assert!(keys(&mut h, r"\m").is_empty());
+        on(&mut h, b, w, "[code]", 0);
+        assert!(keys(&mut h, "<CR>").is_empty());
+        assert_eq!(h.focused_buffer(), Some(b));
+        assert!(rows(&mut h).contains(&"Assistant: 前 é中z".into()));
+        for (i, _) in "é中z".char_indices() {
+            assert!(faces_at(&h, b, label + i).contains(&"link"));
+            h.text_mut(b).unwrap().set_cursor(w, label + i);
+            assert!(keys(&mut h, "<CR>").is_empty());
+            let file = h.focused_buffer().unwrap();
+            assert_eq!(h.file(file).unwrap().path, path);
+            assert_eq!(text(&h, file), "fixture");
+            assert!(keys(&mut h, "<C-o>").is_empty());
+            assert_eq!(h.focused_buffer(), Some(b));
+            assert_eq!(text(&h, b), source);
+        }
+    }
+}
+
+#[cfg(feature = "markdown")]
+#[test]
+fn markdown_link_label_uses_the_addons_themed_face() {
+    use die_core::{Rgb, Style};
+    use die_markdown::{Markdown, plan::LINK};
+    let root = TempRoot::new("link-face");
+    let orchid = Orchid::for_tests(root.path(), FakeRunner::new());
+    let mut h = Harness::new(vec![
+        Box::new(Vim::default()),
+        Box::new(orchid),
+        Box::new(Markdown::default()),
+    ])
+    .unwrap();
+    let color = Rgb::hex("#123456");
+    let theme = h.theme().clone().face(LINK, Style::new().fg(color).bold());
+    h.set_theme(theme);
+    h.open_text("notes", "").unwrap();
+    h.set_window_size(80, 40);
+    Meta::new(ID).write(root.path());
+    let events = [fixtures::message("a", "assistant", "[label](/test.md)")];
+    fixtures::append(root.path(), ID, &events);
+    chat::open(&mut h, ID).unwrap();
+    h.run_until_idle();
+    let (b, w) = (h.focused_buffer().unwrap(), h.focused().unwrap());
+    on(&mut h, b, w, "[agnt]", 0);
+    assert!(keys(&mut h, "<Tab>").is_empty());
+    assert!(rows(&mut h).contains(&"Assistant: label".into()));
+    let at = text(&h, b).rfind("label").unwrap();
+    assert!(faces_at(&h, b, at).contains(&LINK));
+    let scene = h.scene();
+    let themed: String = scene
+        .cells
+        .iter()
+        .filter(|c| c.fg == color && c.bold)
+        .map(|c| c.glyph.to_string())
+        .collect();
+    assert_eq!(themed, "label");
+}
+
+#[cfg(feature = "markdown")]
+#[test]
+fn markdown_links_reject_missing_and_nonlocal_targets() {
+    let root = TempRoot::new("unsupported-link");
+    let missing = root.path().join("missing.md");
+    let body = format!(
+        "[missing]({}) [web](https://example.invalid) [remote](file://host/test) [rel](a.md)",
+        missing.display()
+    );
+    let events = [fixtures::message("u", "user", &body)];
+    let (mut h, b, w) = opened(&root, &FakeRunner::new(), &events);
+    on(&mut h, b, w, "[user]", 0);
+    assert!(keys(&mut h, "<Tab>").is_empty());
+    for name in ["missing", "web", "remote", "rel"] {
+        let at = text(&h, b).rfind(&format!("[{name}]")).unwrap() + 1;
+        h.text_mut(b).unwrap().set_cursor(w, at);
+        assert!(keys(&mut h, "<CR>").is_empty());
+        assert_eq!(h.focused_buffer(), Some(b));
+        assert_eq!(cursor(&h, b, w), at);
+    }
+    assert!(!missing.exists());
+}
+
 #[test]
 fn tab_on_a_stub_expands_and_collapses_it() {
     let root = TempRoot::new("tab");
