@@ -311,6 +311,9 @@ pub struct Section {
 /// A piece of a section's detail.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Piece {
+    /// A message body whose Markdown faces are relative to its first byte.
+    #[cfg(feature = "markdown")]
+    Message(String),
     /// Text, with a face or none.
     Text(String, Option<&'static str>),
     /// A section inside the detail, collapsed, as each file in a tool result's map is: its stub,
@@ -505,6 +508,13 @@ fn is_file_map(content: &Value) -> bool {
         && !o.contains_key("edits_applied")
 }
 
+pub(crate) fn message(content: &str) -> Piece {
+    #[cfg(feature = "markdown")]
+    return Piece::Message(content.into());
+    #[cfg(not(feature = "markdown"))]
+    Piece::Text(content.into(), None)
+}
+
 /// The detail under an event's `index`th section (its stub's, in [`shown`]'s order), without the
 /// newline that ends the stub. Empty past the last section. An `fs_edit`'s diff runs `diff -u`,
 /// as the Emacs client's did, so it's made when it's wanted.
@@ -512,11 +522,11 @@ pub fn detail(event: &Event, index: usize) -> Vec<Piece> {
     let text = |s: String| vec![Piece::Text(s, None)];
     match &event.kind {
         EventKind::Message { role, content } if role == "user" => {
-            text(child_body(content).unwrap_or(content).to_owned())
+            vec![message(child_body(content).unwrap_or(content))]
         }
         EventKind::Message { content, .. } => vec![
             Piece::Text("Assistant: ".into(), Some(face::ASSISTANT)),
-            Piece::Text(content.clone(), None),
+            message(content),
         ],
         EventKind::ToolCall { calls } => calls.get(index).map_or_else(Vec::new, call_detail),
         EventKind::ToolResult { call_id, content } => result_detail(call_id, content),
@@ -760,6 +770,8 @@ mod tests {
         pieces
             .iter()
             .map(|p| match p {
+                #[cfg(feature = "markdown")]
+                Piece::Message(t) => t.clone(),
                 Piece::Text(t, _) => t.clone(),
                 Piece::Section(s, d) => format!("{}\n{}", s.stub, flat(d)),
             })

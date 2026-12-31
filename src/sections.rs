@@ -180,6 +180,30 @@ impl Build {
         self
     }
 
+    #[cfg(feature = "markdown")]
+    fn message(&mut self, body: &str) -> &mut Build {
+        use die_markdown::plan::{self, Options};
+
+        let start = self.len();
+        self.push(body);
+        // Take only faces, in planner order; never hide or replace source bytes.
+        for (range, name) in plan::plan(body, &Options::default()).faces {
+            let face = match name {
+                plan::BOLD | plan::TABLE_HEADER | plan::ALERT => "bold",
+                plan::ITALIC | plan::QUOTE => "orchid-emphasis",
+                plan::STRIKE => "orchid-strike",
+                plan::CODE | plan::CODE_BLOCK => "highlight",
+                plan::LINK => "link",
+                plan::MARKER | plan::RULE | plan::META => "shadow",
+                h if plan::H.contains(&h) => "heading",
+                _ => continue,
+            };
+            self.faces
+                .push((start + range.start..start + range.end, face));
+        }
+        self
+    }
+
     /// A detail's pieces: text in its faces, and sections inside it, collapsed.
     pub fn pieces(&mut self, pieces: &[Piece]) -> &mut Build {
         self.pieces_in(pieces, None)
@@ -190,6 +214,8 @@ impl Build {
         let mut n = 0;
         for p in pieces {
             match p {
+                #[cfg(feature = "markdown")]
+                Piece::Message(body) => self.message(body),
                 Piece::Text(s, Some(f)) => self.styled(s, f),
                 Piece::Text(s, None) => self.push(s),
                 Piece::Section(s, inner) => {
@@ -717,6 +743,62 @@ mod tests {
         s.toggle(&mut t, id).unwrap();
         assert_eq!(t.rope().to_string(), text);
         assert_eq!(stats().materialized, before.materialized + 1);
+    }
+
+    #[test]
+    fn message_faces_follow_body_bytes_across_reexpansion() {
+        let body = "🐚 **été**\n\n```fig\n\t**literal**  \n```";
+        for role in ["assistant", "user", "send"] {
+            let mut b = Build::new();
+            b.push("前\n");
+            let start = b.len();
+            if role == "send" {
+                b.eager(&stub("user"), &[parse::message(body)]).push("\n");
+            } else {
+                let json = serde_json::json!({"type":"message", "role":role, "content":body});
+                let event = Rc::new(Event::parse(&json.to_string()).unwrap());
+                assert!(b.event(&event, true, &TimeZone::UTC));
+            }
+            let mut t = TextBuf::new("");
+            let mut s = Sections::default();
+            s.place(&mut t, 0..0, b).unwrap();
+            let id = s.at(&t, start).unwrap();
+            let header = t.rope().to_string().lines().nth(1).unwrap().to_owned();
+            let label = if role == "assistant" {
+                "Assistant: "
+            } else {
+                ""
+            };
+            let expected = format!("前\n{header}\n{label}{body}\n");
+            for _ in 0..2 {
+                s.toggle(&mut t, id).unwrap();
+                assert_eq!(t.rope().to_string(), expected);
+                assert!(hidden(&t).is_empty());
+                let bold: Vec<_> = t
+                    .decorations()
+                    .filter(|(_, d)| matches!(d.deco, Deco::Face("bold")))
+                    .map(|(_, d)| d.range.clone())
+                    .collect();
+                #[cfg(feature = "markdown")]
+                {
+                    let at = expected.rfind("été").unwrap();
+                    assert_eq!(bold, [at..at + "été".len()]);
+                }
+                #[cfg(not(feature = "markdown"))]
+                assert!(bold.is_empty());
+                s.toggle(&mut t, id).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn tool_results_are_not_messages() {
+        let event =
+            Event::parse(r#"{"type":"tool_result","call_id":"id","content":"**plain**"}"#).unwrap();
+        let mut b = Build::new();
+        b.pieces(&parse::detail(&event, 0));
+        assert!(b.text().contains("**plain**"));
+        assert!(b.faces.is_empty());
     }
 
     #[test]

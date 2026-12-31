@@ -741,6 +741,10 @@ impl Extension for Orchid {
             let style = bold.map_or_else(Style::new, |b| Style::new().bold_is(b));
             reg.face(name, Some(parent), style);
         }
+        // The Markdown extension may already own the markdown-* names.
+        #[cfg(feature = "markdown")]
+        reg.face("orchid-emphasis", None, Style::new().italic())
+            .face("orchid-strike", Some("shadow"), Style::new().strike());
         let white = Style::new().fg(Rgb::hex("#ffffff"));
         reg.face(face::RUNNING_STATUS, Some("default"), white);
         reg.face(face::RELATION_PREVIEW, Some("default"), white);

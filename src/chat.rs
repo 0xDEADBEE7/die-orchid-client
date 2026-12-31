@@ -41,7 +41,7 @@
 mod relations;
 use crate::cli::{Cli, Cmd, Outcome};
 use crate::indicator::{self, Indicator};
-use crate::parse::{self, Piece, Section, WIDTH};
+use crate::parse::{self, Section, WIDTH};
 use crate::poll::{self, Polling};
 use crate::sections::{self, Anchor, Build, Key, Mark, Sections, Toggled, ToolGroup};
 use crate::store::{self, Event, Metadata, Restored, Tail};
@@ -442,7 +442,7 @@ impl Live {
         };
         let mut b = Build::new();
         b.push("\n")
-            .eager(&stub, &[Piece::Text(content.into(), None)])
+            .eager(&stub, &[parse::message(content)])
             .push("\n");
         let under = b.len();
         b.styled(&separator(self.label().as_deref()), face::SEPARATOR)

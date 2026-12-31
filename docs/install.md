@@ -21,3 +21,9 @@ keys.bind(State::Normal, "<leader>o", "orchid");
 `Orchid::default()` takes the client's defaults; `Orchid::new(Options { .. })` sets its options. Removing it is deleting those lines.
 
 orchid itself must be on the PATH your login shell sets; `M-x orchid-check-cli` says whether DIE finds it. See [usage.md](usage.md#how-it-runs-orchid).
+
+## Optional message Markdown
+
+Add `features = ["markdown"]` to the `die-orchid-client` dependency above and rebuild your DIE config. This is off by default. It pulls in `die-markdown` (including `die-draw`); registering the Markdown extension separately is optional.
+
+Expanded user and assistant messages get heading, emphasis, link and code styles. Markers and fences stay visible, so selection and copying use the original text. Stubs, previews and tool output are unchanged.

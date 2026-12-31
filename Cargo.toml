@@ -7,11 +7,15 @@ rust-version = "1.95"
 license = "MIT OR Apache-2.0"
 publish = false
 
-# An extension, outside DIE: it depends on die-core only, never on `die`, so it stays
+[features]
+markdown = ["dep:die-markdown"]
+
+# An extension, outside DIE: it depends on die-core and optionally die-markdown, never on `die`, so it stays
 # platform-neutral. DIE's crates come from git at `main`, so every repository in one build has
 # the same die-core; a local, gitignored `.cargo/config.toml` points them at a checkout of DIE
 # (dev-config.example.toml, README.md).
 [dependencies]
+die-markdown = { git = "https://github.com/0xDEADBEE7/die-markdown", branch = "main", optional = true }
 die-core = { git = "https://github.com/0xDEADBEE7/die", branch = "main" }
 # Exact pins, as DIE's own `[workspace.dependencies]` has them.
 # Local time for the stubs, from the system's zoneinfo (no bundled database).
