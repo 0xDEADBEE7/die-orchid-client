@@ -1767,6 +1767,8 @@ pub(crate) fn register(reg: &mut Registry) {
             .bind(s, "<C-c><C-l>", "orchid-chat-show-session-browser")
             .bind(s, "<S-Tab>", "orchid-chat-collapse-all");
     }
+    #[cfg(feature = "markdown")]
+    m.bind(Normal, "<leader>m", "orchid-chat-toggle-markdown");
     m.bind(Normal, "<CR>", "orchid-chat-open-relative")
         .bind(Normal, "K", "orchid-chat-previous-user-message")
         .bind(Normal, "J", "orchid-chat-next-user-message");
@@ -1812,6 +1814,17 @@ pub(crate) fn register(reg: &mut Registry) {
         |ctx, a| {
             let (buf, w) = target(ctx, a)?;
             with_chat(ctx, buf, |c, ctx| c.handle_tab(ctx, w, a))
+        },
+    );
+    #[cfg(feature = "markdown")]
+    reg.command(
+        "orchid-chat-toggle-markdown",
+        "Toggle rendered Markdown and raw message text in this chat.",
+        |ctx, a| {
+            let (buf, _) = target(ctx, a)?;
+            with_chat(ctx, buf, |c, ctx| {
+                c.sections.toggle_markdown(ctx.text_mut(buf)?)
+            })
         },
     );
     reg.command(

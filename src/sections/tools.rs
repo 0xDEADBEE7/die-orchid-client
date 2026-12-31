@@ -61,6 +61,8 @@ impl ToolGroup {
         b.push("\n");
         let index = b.sections.len();
         b.sections.push(New {
+            #[cfg(feature = "markdown")]
+            body: None,
             start,
             stub_end,
             end: stub_end,

@@ -14,6 +14,8 @@
 //! expanded are expanded again ([`Sections::expanded`], [`Sections::expand`]), and a window's
 //! place goes back to the same text ([`Sections::anchor`], [`Sections::resolve`]).
 
+#[cfg(feature = "markdown")]
+mod markdown;
 mod tools;
 pub(crate) use tools::ToolGroup;
 
@@ -114,6 +116,8 @@ struct Lazy {
 /// A section in a [`Build`], at offsets in its text.
 #[derive(Debug)]
 struct New {
+    #[cfg(feature = "markdown")]
+    body: Option<usize>,
     start: usize,
     stub_end: usize,
     end: usize,
@@ -180,30 +184,6 @@ impl Build {
         self
     }
 
-    #[cfg(feature = "markdown")]
-    fn message(&mut self, body: &str) -> &mut Build {
-        use die_markdown::plan::{self, Options};
-
-        let start = self.len();
-        self.push(body);
-        // Take only faces, in planner order; never hide or replace source bytes.
-        for (range, name) in plan::plan(body, &Options::default()).faces {
-            let face = match name {
-                plan::BOLD | plan::TABLE_HEADER | plan::ALERT => "bold",
-                plan::ITALIC | plan::QUOTE => "orchid-emphasis",
-                plan::STRIKE => "orchid-strike",
-                plan::CODE | plan::CODE_BLOCK => "highlight",
-                plan::LINK => "link",
-                plan::MARKER | plan::RULE | plan::META => "shadow",
-                h if plan::H.contains(&h) => "heading",
-                _ => continue,
-            };
-            self.faces
-                .push((start + range.start..start + range.end, face));
-        }
-        self
-    }
-
     /// A detail's pieces: text in its faces, and sections inside it, collapsed.
     pub fn pieces(&mut self, pieces: &[Piece]) -> &mut Build {
         self.pieces_in(pieces, None)
@@ -215,7 +195,7 @@ impl Build {
         for p in pieces {
             match p {
                 #[cfg(feature = "markdown")]
-                Piece::Message(body) => self.message(body),
+                Piece::Message(body) => self.push(body),
                 Piece::Text(s, Some(f)) => self.styled(s, f),
                 Piece::Text(s, None) => self.push(s),
                 Piece::Section(s, inner) => {
@@ -248,6 +228,8 @@ impl Build {
         }
         let end = self.len();
         self.sections.push(New {
+            #[cfg(feature = "markdown")]
+            body: pieces.and_then(markdown::body_len),
             start,
             stub_end,
             end,
@@ -317,6 +299,8 @@ struct Tag(u64, Option<Key>);
 
 #[derive(Debug)]
 struct Entry {
+    #[cfg(feature = "markdown")]
+    markdown: markdown::Message,
     /// Over the stub and the detail: where the section is.
     tag: DecorationId,
     /// Over the detail, while it's collapsed.
@@ -330,6 +314,8 @@ struct Entry {
 /// A chat's sections, by number.
 #[derive(Default, Debug)]
 pub struct Sections {
+    #[cfg(feature = "markdown")]
+    raw: bool,
     by_id: HashMap<u64, Entry>,
     next: u64,
     by_key: HashMap<Key, u64>,
@@ -381,6 +367,8 @@ impl Sections {
                 self.by_key.insert(k.clone(), id);
             }
             let entry = Entry {
+                #[cfg(feature = "markdown")]
+                markdown: markdown::Message::new(s.body),
                 tag,
                 hide: Some(hidden),
                 lazy: s.lazy,
@@ -444,6 +432,8 @@ impl Sections {
         let entry = self.by_id.get_mut(&id).expect("a section with a range");
         let key = entry.key.clone();
         if entry.hide.is_none() {
+            #[cfg(feature = "markdown")]
+            entry.markdown.clear(t)?;
             entry.hide = Some(t.decorate(stub_end..end, hide())?);
             if let Some(k) = &key {
                 self.open.borrow_mut().remove(k);
@@ -460,6 +450,10 @@ impl Sections {
             let began = Instant::now();
             let mut b = Build::new();
             let detail = parse::detail(&lazy.event, lazy.index);
+            #[cfg(feature = "markdown")]
+            {
+                entry.markdown = markdown::Message::new(markdown::body_len(&detail));
+            }
             b.push("\n").pieces_in(&detail, key.as_deref());
             // The lone newline that stood in for it goes, and the tag's end follows.
             self.place(t, stub_end..end, b)?;
@@ -468,6 +462,10 @@ impl Sections {
                 st.materialized += 1;
                 st.time += took;
             });
+        }
+        #[cfg(feature = "markdown")]
+        if !self.raw {
+            self.by_id.get_mut(&id).unwrap().render(t)?;
         }
         Ok(Some(Toggled::Expanded))
     }
@@ -495,6 +493,10 @@ impl Sections {
             hides.push((stub_end..end, hide()));
         }
         if !hides.is_empty() {
+            #[cfg(feature = "markdown")]
+            for id in &ids {
+                self.by_id.get_mut(id).unwrap().markdown.clear(t)?;
+            }
             for (id, hidden) in ids.into_iter().zip(t.redecorate(&[], hides)?) {
                 self.by_id.get_mut(&id).unwrap().hide = Some(hidden);
             }
@@ -773,6 +775,7 @@ mod tests {
             for _ in 0..2 {
                 s.toggle(&mut t, id).unwrap();
                 assert_eq!(t.rope().to_string(), expected);
+                #[cfg(not(feature = "markdown"))]
                 assert!(hidden(&t).is_empty());
                 let bold: Vec<_> = t
                     .decorations()

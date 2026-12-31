@@ -324,6 +324,51 @@ fn a_chat_is_named_for_its_agent_workspace_and_id_and_made_unique() {
 
 // ------------------------------------------------------------------ sections
 
+#[cfg(feature = "markdown")]
+#[test]
+fn markdown_leader_toggles_the_current_chat_in_place() {
+    let root = TempRoot::new("markdown");
+    let body = "# Café **bold** [link](url)\n\n```fig\n    **literal**\n```";
+    let events = [
+        fixtures::message("u", "user", "*question*"),
+        fixtures::message("a", "assistant", body),
+    ];
+    let (mut h, b, w) = opened(&root, &FakeRunner::new(), &events);
+    on(&mut h, b, w, "[agnt]", 0);
+    assert!(keys(&mut h, "<Tab>").is_empty());
+    let source = text(&h, b);
+    assert!(source.contains(body));
+    let at = on(&mut h, b, w, "Café", 1);
+    for _ in 0..2 {
+        let shown = rows(&mut h);
+        assert!(
+            shown.contains(&"Assistant: Café bold link".into()),
+            "{shown:?}"
+        );
+        assert!(shown.iter().any(|line| line.contains("    **literal**")));
+        assert!(!shown.iter().any(|line| line.starts_with("```")));
+        assert!(keys(&mut h, r"\m").is_empty());
+        let raw = rows(&mut h);
+        assert!(raw.contains(&"Assistant: # Café **bold** [link](url)".into()));
+        assert!(raw.contains(&"```fig".into()));
+        assert_eq!(cursor(&h, b, w), at);
+        assert!(keys(&mut h, r"\m").is_empty());
+        assert_eq!(text(&h, b), source);
+        assert_eq!(cursor(&h, b, w), at);
+        assert_eq!(h.focused_buffer(), Some(b));
+    }
+    on(&mut h, b, w, "[user]", 0);
+    assert!(keys(&mut h, r"\m<Tab><Tab><Tab>").is_empty());
+    assert!(rows(&mut h).contains(&"*question*".into()));
+    assert!(keys(&mut h, r"\m").is_empty());
+    assert!(rows(&mut h).contains(&"question".into()));
+    assert!(keys(&mut h, "<S-Tab>").is_empty());
+    let collapsed = rows(&mut h);
+    assert!(!collapsed.iter().any(|line| line.contains("Assistant: ")));
+    assert!(keys(&mut h, r"\m").is_empty());
+    assert_eq!(rows(&mut h), collapsed);
+}
+
 #[test]
 fn tab_on_a_stub_expands_and_collapses_it() {
     let root = TempRoot::new("tab");

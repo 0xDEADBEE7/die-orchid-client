@@ -26,4 +26,4 @@ orchid itself must be on the PATH your login shell sets; `M-x orchid-check-cli` 
 
 Add `features = ["markdown"]` to the `die-orchid-client` dependency above and rebuild your DIE config. This is off by default. It pulls in `die-markdown` (including `die-draw`); registering the Markdown extension separately is optional.
 
-Expanded user and assistant messages get heading, emphasis, link and code styles. Markers and fences stay visible, so selection and copying use the original text. Stubs, previews and tool output are unchanged.
+Expanded user and assistant messages render by default. In normal mode press `\m` (`orchid-chat-toggle-markdown`) to switch this chat between rendered and raw Markdown. The choice applies to new messages and re-expanded sections. It changes only the display, not the source, stubs, previews, tool output or input.
